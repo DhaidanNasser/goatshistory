@@ -4,6 +4,12 @@
 const PREGNANCY_DAYS = 150;
 const BREEDS = ['عارضي', 'شامي', 'حبسي', 'نجدي', 'حجازي', 'تهامي', 'جبلي', 'نوبي', 'بور', 'سانين', 'بلدي', 'هجين'];
 const SOURCES = { born: 'مولود عندي', bought: 'شراء', gift: 'هدية' };
+// لون بطاقة الرقم، والأصفر هو الافتراضي. الكلمات بدون همزات (انظر norm)
+const COLORS = {
+  yellow: ['أصفر', 'اصفر', 'صفراء', 'صفرا'], blue: ['أزرق', 'ازرق', 'زرقاء', 'زرقا'], red: ['أحمر', 'احمر', 'حمراء', 'حمرا'],
+  green: ['أخضر', 'اخضر', 'خضراء', 'خضرا'], orange: ['برتقالي', 'برتقالي', 'برتقالية'], white: ['أبيض', 'ابيض', 'بيضاء', 'بيضا'],
+  pink: ['وردي', 'وردي', 'وردية', 'زهري'], purple: ['بنفسجي', 'بنفسجي', 'بنفسجية', 'موف'], black: ['أسود', 'اسود', 'سوداء', 'سودا'],
+};
 // f: الحقول الظاهرة لكل نوع. exit: يخرج الرأس من القطيع.
 const TYPES = {
   vaccine: { t: 'تحصين', f: ['title', 'cost', 'due'], title: 'اسم التحصين', due: 'موعد الجرعة القادمة', bulk: 1 },
@@ -36,6 +42,19 @@ const fmtBoth = s => s ? `${fmt(s)} · ${hijri.format(toDate(s))}` : '';
 const money = n => `${n.toLocaleString('en-US')} ريال`;
 // ٠-٩ و ۰-۹ إلى 0-9
 const latin = v => String(v ?? '').replace(/[٠-٩]/g, d => d.charCodeAt(0) - 0x660).replace(/[۰-۹]/g, d => d.charCodeAt(0) - 0x6f0);
+const norm = v => latin(v).replace(/[أإآ]/g, 'ا').toLowerCase();
+const colorOf = g => Object.hasOwn(COLORS, g.tagColor ?? '') ? g.tagColor : 'yellow';
+const tagText = g => g.tag ? g.tag + (colorOf(g) === 'yellow' ? '' : ` ${COLORS[colorOf(g)][0]}`) : '';
+// «45 ازرق» ← الرقم 45 واللون blue
+function splitTag(text) {
+  let color = '';
+  const rest = latin(text).trim().split(/\s+/).filter(w => {
+    const k = Object.keys(COLORS).find(c => COLORS[c].slice(1).includes(norm(w).replace(/^ال/, '')));
+    if (k) color = k;
+    return !k && w !== 'لون' && w !== 'اللون';
+  });
+  return color ? { tag: rest.join(' '), color } : { tag: latin(text).trim(), color };
+}
 const latinTag = g => g.tag ? { ...g, tag: latin(g.tag) } : g;
 // يقبل الأرقام العربية والفاصلة العربية. يعيد null للفارغ و NaN لغير الصالح.
 const num = v => {
@@ -104,7 +123,7 @@ const active = () => { const out = new Set([...events.values()].filter(e => TYPE
 function label(g, depth = 0) {
   if (!g) return 'غير معروف';
   if (g.name) return g.name;
-  if (g.tag) return `رقم ${g.tag}`;
+  if (g.tag) return `رقم ${tagText(g)}`;
   const m = goats.get(g.mother);
   return m && depth < 5 ? `${g.sex === 'f' ? 'بنت' : 'ابن'} ${label(m, depth + 1)}` : 'بدون اسم';
 }
@@ -133,11 +152,11 @@ const pic = g => g?.photo ? `<img class="pic" src="${esc(g.photo)}" alt="">` : `
 function goatRow(g) {
   const exit = exitOf(g.id);
   const info = [g.sex === 'f' ? 'أنثى' : 'ذكر', exit ? TYPES[exit.type].exit : age(g.birth), g.breed].filter(Boolean).join(' · ');
-  return `<li><a class="goat" href="#/goat/${encodeURIComponent(g.id)}">${pic(g)}<span class="grow"><span class="name">${esc(label(g))}</span><br><span class="soft small">${esc(info)}</span></span>${g.tag ? `<span class="tag">${esc(g.tag)}</span>` : ''}</a></li>`;
+  return `<li><a class="goat" href="#/goat/${encodeURIComponent(g.id)}">${pic(g)}<span class="grow"><span class="name">${esc(label(g))}</span><br><span class="soft small">${esc(info)}</span></span>${g.tag ? `<span class="tag c-${colorOf(g)}">${esc(g.tag)}</span>` : ''}</a></li>`;
 }
 // الرئيسية تعرض الأرقام فقط، ومن لا رقم له يظهر اسمه
 const byTag = (a, b) => !a.tag - !b.tag || (a.tag || label(a)).localeCompare(b.tag || label(b), 'ar', { numeric: true });
-const numText = g => `class="num${g.tag ? '' : ' noname'}" aria-label="${esc([g.tag && `رقم ${g.tag}`, g.name || (!g.tag && label(g))].filter(Boolean).join('، '))}"`;
+const numText = g => `class="num ${g.tag ? `c-${colorOf(g)}` : 'noname'}" aria-label="${esc([g.tag && `رقم ${tagText(g)}`, g.name || (!g.tag && label(g))].filter(Boolean).join('، '))}"`;
 const numLink = g => `<a ${numText(g)} href="#/goat/${encodeURIComponent(g.id)}">${esc(g.tag || label(g))}</a>`;
 const numButton = g => `<button type="button" ${numText(g)} data-act="add-event" data-id="${esc(g.id)}">${esc(g.tag || label(g))}</button>`;
 const leftText = n => n === 0 ? 'اليوم' : n === 1 ? 'غدًا' : n > 0 ? `بعد ${pDays(n)}` : `متأخر ${pDays(-n)}`;
@@ -155,8 +174,11 @@ function groupList(k) {
 }
 const numGrid = list => list.length ? `<div class="nums">${list.sort(byTag).map(numLink).join('')}</div>` : '<p class="soft">لا توجد نتائج هنا</p>';
 function herdRows() {
-  const q = latin(query).trim().toLowerCase();
-  return numGrid(active().filter(g => !q || latin([label(g), g.tag, g.breed, g.color].join(' ')).toLowerCase().includes(q)));
+  const words = norm(query).split(/\s+/).filter(Boolean);
+  return numGrid(active().filter(g => {
+    const text = norm([label(g), g.tag, g.tag && COLORS[colorOf(g)][0], g.breed, g.color].join(' '));
+    return words.every(w => text.includes(w));
+  }));
 }
 function herdPage() {
   if (!goats.size) return `<div class="head"><h1>القطيع</h1></div><div class="empty"><img src="icons/icon.svg" alt=""><p>أضف أول رأس، ثم سجّل ولاداته وتحصيناته وعلاجه.</p><button class="main" data-act="add-goat">إضافة رأس</button><p class="soft small" style="margin:16px 0 0">عندك نسخة محفوظة؟ <a href="#/backup" style="color:var(--main)">استعدها من هنا</a></p></div>`;
@@ -194,7 +216,7 @@ function goatPage(id) {
   ].filter(f => f[1]).map(([a, b]) => `<div><dt>${a}</dt><dd>${esc(b)}</dd></div>`).join('')
     + [['الأم', goats.get(g.mother)], ['الأب', goats.get(g.father)]].filter(f => f[1]).map(([a, b]) => `<div><dt>${a}</dt><dd>${link(b)}</dd></div>`).join('');
   return `<div class="head"><button class="text" data-act="home">‹ القطيع</button><button class="text" data-act="edit-goat" data-id="${esc(id)}">تعديل</button></div>
-  <div class="hero">${pic(g)}<div class="grow"><h1>${esc(label(g))}</h1><span class="soft">${g.sex === 'f' ? 'أنثى' : 'ذكر'}</span><br>${g.tag ? `<span class="tag">${esc(g.tag)}</span>` : ''}</div></div>
+  <div class="hero">${pic(g)}<div class="grow"><h1>${esc(label(g))}</h1><span class="soft">${g.sex === 'f' ? 'أنثى' : 'ذكر'}</span><br>${g.tag ? `<span class="tag c-${colorOf(g)}">${esc(g.tag)}</span>` : ''}</div></div>
   ${due.map(d => `<div class="note"><b>${esc(dueTitle(d.e))}</b> ${leftText(d.left)}، ${fmt(d.e.due)}</div>`).join('')}
   <div class="row" style="margin-bottom:16px"><button class="main" data-act="add-event" data-id="${esc(id)}">تسجيل حدث</button></div>
   <dl>${facts}</dl>
@@ -282,10 +304,11 @@ function goatForm(g, after, title) {
   const isNew = !goats.has(g.id);
   photo = g.photo || null;
   const banned = isNew ? new Set() : descendants(g.id).add(g.id);
-  const parents = sex => [...goats.values()].filter(x => x.sex === sex && !banned.has(x.id)).sort(byLabel).map(x => [x.id, label(x) + (x.name && x.tag ? ` (${x.tag})` : '')]);
+  const parents = sex => [...goats.values()].filter(x => x.sex === sex && !banned.has(x.id)).sort(byLabel).map(x => [x.id, label(x) + (x.name && x.tag ? ` (${tagText(x)})` : '')]);
   openSheet(title || (isNew ? 'إضافة رأس' : 'تعديل البيانات'), `
     <div class="photo"><span id="preview">${photo ? pic(g) : '<span class="pic"></span>'}</span><label>اختيار صورة<input type="file" id="photo" accept="image/*"></label><button type="button" class="text bad" data-act="no-photo" ${photo ? '' : 'hidden'}>إزالة</button></div>
     <div class="two">${field('الاسم', `<input name="name" value="${esc(g.name)}" autocomplete="off">`)}${field('رقم الأذن', `<input name="tag" value="${esc(g.tag)}" autocomplete="off">`)}</div>
+    <fieldset><legend>لون الرقم</legend><div class="colors">${Object.entries(COLORS).map(([k, [t]]) => `<label class="c-${k}"><input type="radio" name="tagColor" value="${k}" ${k === colorOf(g) ? 'checked' : ''}>${t}</label>`).join('')}</div></fieldset>
     <fieldset><legend>الجنس</legend>${seg('sex', [['f', 'أنثى'], ['m', 'ذكر']], g.sex || 'f')}</fieldset>
     ${field('تاريخ الميلاد (تقريبي إن لم تعرفه)', `<input type="date" name="birth" max="${today()}" value="${esc(g.birth)}">`)}
     <div class="two">${field('السلالة', `<input name="breed" list="breeds" value="${esc(g.breed)}" autocomplete="off">`)}${field('اللون', `<input name="color" value="${esc(g.color)}" autocomplete="off">`)}</div>
@@ -298,18 +321,18 @@ function goatForm(g, after, title) {
     <button class="main">حفظ</button>
     ${isNew ? '' : `<button type="button" class="text bad" data-act="del-goat" data-id="${esc(g.id)}">حذف السجل نهائيًا</button>`}`,
   async d => {
-    const source = txt(d, 'source');
+    const source = txt(d, 'source'), { tag, color } = splitTag(txt(d, 'tag'));
     const n = stamp({
       ...g, id: g.id || uid(), createdAt: g.createdAt || Date.now(), photo,
-      name: txt(d, 'name'), tag: latin(txt(d, 'tag')), sex: txt(d, 'sex'), birth: txt(d, 'birth'), breed: txt(d, 'breed'), color: txt(d, 'color'), source,
+      name: txt(d, 'name'), tag, tagColor: color || txt(d, 'tagColor'), sex: txt(d, 'sex'), birth: txt(d, 'birth'), breed: txt(d, 'breed'), color: txt(d, 'color'), source,
       acquired: source === 'born' ? '' : txt(d, 'acquired'), price: source === 'bought' ? readNum(d, 'price', 'السعر') : null,
       mother: txt(d, 'mother'), father: txt(d, 'father'), notes: txt(d, 'notes'),
     });
     if (!n.name && !n.tag && !n.mother) throw new Invalid('اكتب الاسم أو رقم الأذن');
     if (n.birth > today() || n.acquired > today()) throw new Invalid('التاريخ في المستقبل');
     if (n.sex !== g.sex && !isNew && (kidsOf(g.id).length || eventsOf(g.id).some(e => TYPES[e.type].female))) throw new Invalid('لا يمكن تغيير الجنس لوجود أبناء أو أحداث مرتبطة به');
-    const twin = n.tag && active().find(x => x.id !== n.id && x.tag === n.tag);
-    if (twin && !confirm(`الرقم ${n.tag} مستخدم مع «${label(twin)}». هل تريد الحفظ؟`)) return;
+    const twin = n.tag && active().find(x => x.id !== n.id && x.tag === n.tag && colorOf(x) === colorOf(n));
+    if (twin && !confirm(`الرقم ${tagText(n)} مستخدم مع «${label(twin)}». هل تريد الحفظ؟`)) return;
     await commit([['goats', 'put', n]]);
     closeSheet(); toast('تم الحفظ');
     after ? after(n) : location.hash === `#/goat/${n.id}` ? render() : (location.hash = `#/goat/${n.id}`);
@@ -335,7 +358,7 @@ function eventForm(goat, e = {}) {
   const type = e.type || (kinds[0][0]);
   const pickList = () => {
     const t = $('[name=type]', sheet)?.value || type;
-    return active().filter(g => !TYPES[t].female || g.sex === 'f').sort(byLabel).map(g => `<label><input type="checkbox" name="pick" value="${esc(g.id)}" ${t === 'mating' ? '' : 'checked'}><span>${esc(label(g))}${g.name && g.tag ? ` <span class="soft">${esc(g.tag)}</span>` : ''}</span></label>`).join('') || '<label>لا توجد إناث</label>';
+    return active().filter(g => !TYPES[t].female || g.sex === 'f').sort(byLabel).map(g => `<label><input type="checkbox" name="pick" value="${esc(g.id)}" ${t === 'mating' ? '' : 'checked'}><span>${esc(label(g))}${g.name && g.tag ? ` <span class="soft">${esc(tagText(g))}</span>` : ''}</span></label>`).join('') || '<label>لا توجد إناث</label>';
   };
   openSheet(isNew ? (bulk ? 'حدث لعدة رؤوس' : `حدث: ${label(goat)}`) : 'تعديل الحدث', `
     ${field('نوع الحدث', `<select name="type">${options(kinds.map(([k, T]) => [k, T.t]), type)}</select>`)}
@@ -452,13 +475,13 @@ function demoOps() {
   const ev = (k, type, days, more = {}) => ops.push(['events', 'put', stamp({
     id: `demo-e${++n}`, goat: `demo-${k}`, type, date: ago(days), note: '', done: false, createdAt: Date.now() + n, ...more, ...(more.sire && { sire: `demo-${more.sire}` }),
   })]);
-  goat('sire', 'شاهين', '901', 'm', 1500, 'عارضي', 'أسود', { source: 'bought', acquired: ago(900), price: 3200, notes: 'فحل القطيع' });
+  goat('sire', 'شاهين', '901', 'm', 1500, 'عارضي', 'أسود', { tagColor: 'black', source: 'bought', acquired: ago(900), price: 3200, notes: 'فحل القطيع' });
   goat('reem', 'الريم', '902', 'f', 1400, 'عارضي', 'أسود', { source: 'bought', acquired: ago(900), price: 1800 });
-  goat('ghazal', 'غزال', '903', 'f', 1250, 'شامي', 'بني', { source: 'bought', acquired: ago(700), price: 2500 });
-  goat('najma', 'نجمة', '904', 'f', 1100, 'حبسي', 'أبيض', { source: 'gift', acquired: ago(600) });
+  goat('ghazal', 'غزال', '903', 'f', 1250, 'شامي', 'بني', { tagColor: 'blue', source: 'bought', acquired: ago(700), price: 2500 });
+  goat('najma', 'نجمة', '904', 'f', 1100, 'حبسي', 'أبيض', { tagColor: 'green', source: 'gift', acquired: ago(600) });
   goat('warda', 'وردة', '905', 'f', 520, 'عارضي', 'أسود بغرة بيضاء', { mother: 'reem', father: 'sire' });
   goat('saqr', 'صقر', '906', 'm', 520, 'عارضي', 'أسود', { mother: 'reem', father: 'sire' });
-  goat('lulu', 'لولو', '907', 'f', 75, 'هجين', 'بني', { mother: 'ghazal', father: 'sire' });
+  goat('lulu', 'لولو', '907', 'f', 75, 'هجين', 'بني', { tagColor: 'red', mother: 'ghazal', father: 'sire' });
   goat('kid', '', '', 'm', 75, 'هجين', 'بني فاتح', { mother: 'ghazal', father: 'sire' });
   goat('dana', 'دانة', '908', 'f', 1900, 'بلدي', 'رمادي', { source: 'bought', acquired: ago(1000), price: 900 });
   ev('reem', 'mating', 670, { sire: 'sire', due: ago(520) }); ev('reem', 'birth', 520, { count: 2 });
@@ -537,6 +560,10 @@ document.addEventListener('input', ev => {
 document.addEventListener('change', async ev => {
   const t = ev.target;
   if (t.name === 'source') syncSource();
+  if (t.name === 'tag') {
+    const { tag, color } = splitTag(t.value);
+    if (color) { t.value = tag; $(`[name=tagColor][value=${color}]`, sheet).checked = true; }
+  }
   if (t.id === 'year') { year = +t.value; render(); }
   if (t.id === 'file' && t.files[0]) { const f = t.files[0]; t.value = ''; try { await importData(f); } catch (err) { fail(err); } }
   if (t.id === 'photo' && t.files[0]) {
