@@ -155,9 +155,18 @@ function goatRow(g) {
   const info = [g.sex === 'f' ? 'أنثى' : 'ذكر', exit ? TYPES[exit.type].exit : age(g.birth), g.breed].filter(Boolean).join(' · ');
   return `<li><a class="goat" href="#/goat/${encodeURIComponent(g.id)}">${pic(g)}<span class="grow"><span class="name">${esc(label(g))}</span><br><span class="soft small">${esc(info)}</span></span>${g.tag ? `<span class="tag c-${colorOf(g)}">${esc(g.tag)}</span>` : ''}</a></li>`;
 }
+// نقطة الحالة: خضراء حي، حمراء نافق أو مذبوح، رمادية مباع أو مفقود
+function stateOf(g) {
+  const exit = exitOf(g.id);
+  return !exit ? ['alive', 'حي'] : [exit.type === 'death' || exit.type === 'slaughter' ? 'dead' : 'away', TYPES[exit.type].exit];
+}
 // الرئيسية تعرض الأرقام فقط، ومن لا رقم له يظهر اسمه
 const byTag = (a, b) => !a.tag - !b.tag || (a.tag || label(a)).localeCompare(b.tag || label(b), 'ar', { numeric: true });
-const numText = g => `class="num ${g.tag ? `c-${colorOf(g)}` : 'noname'}" aria-label="${esc([g.tag && `رقم ${tagText(g)}`, g.name || (!g.tag && label(g))].filter(Boolean).join('، '))}"`;
+const numText = g => {
+  const [state, word] = stateOf(g);
+  const name = [g.tag && `رقم ${tagText(g)}`, g.name || (!g.tag && label(g)), word].filter(Boolean).join('، ');
+  return `class="num ${g.tag ? `c-${colorOf(g)}` : 'noname'} ${state}" aria-label="${esc(name)}"`;
+};
 const numLink = g => `<a ${numText(g)} href="#/goat/${encodeURIComponent(g.id)}">${esc(g.tag || label(g))}</a>`;
 const numButton = g => `<button type="button" ${numText(g)} data-act="add-event" data-id="${esc(g.id)}">${esc(g.tag || label(g))}</button>`;
 const leftText = n => n === 0 ? 'اليوم' : n === 1 ? 'غدًا' : n > 0 ? `بعد ${pDays(n)}` : `متأخر ${pDays(-n)}`;
@@ -176,10 +185,13 @@ function groupList(k) {
 const numGrid = list => list.length ? `<div class="nums">${list.sort(byTag).map(numLink).join('')}</div>` : '<p class="soft">لا توجد نتائج هنا</p>';
 function herdRows() {
   const words = norm(query).split(/\s+/).filter(Boolean);
-  return numGrid(active().filter(g => {
+  const list = [...goats.values()].filter(g => {
     const text = norm([label(g), g.tag, g.tag && COLORS[colorOf(g)][0], g.breed, g.color].join(' '));
     return words.every(w => text.includes(w));
-  }));
+  });
+  const count = k => list.filter(g => stateOf(g)[0] === k).length;
+  const key = [['alive', 'حي'], ['dead', 'ميت'], ['away', 'مباع أو مفقود']].filter(([k]) => k !== 'away' || count(k));
+  return `<p class="key"><b>العدد ${list.length}</b>${key.map(([k, t]) => `<span class="${k}">${t} ${count(k)}</span>`).join('')}</p>${numGrid(list)}`;
 }
 const lastBackup = () => Number(localStorage.getItem('goatshistory.backup')) || 0;
 // يبدأ الأسبوع الأول من تسجيل أول رأس
