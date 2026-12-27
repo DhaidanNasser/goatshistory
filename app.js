@@ -2,6 +2,7 @@
 
 /* ───── ثوابت ───── */
 const PREGNANCY_DAYS = 150;
+const BACKUP_EVERY_DAYS = 7;
 const BREEDS = ['عارضي', 'شامي', 'حبسي', 'نجدي', 'حجازي', 'تهامي', 'جبلي', 'نوبي', 'بور', 'سانين', 'بلدي', 'هجين'];
 const SOURCES = { born: 'مولود عندي', bought: 'شراء', gift: 'هدية' };
 // لون بطاقة الرقم، والأصفر هو الافتراضي. الكلمات بدون همزات (انظر norm)
@@ -180,10 +181,18 @@ function herdRows() {
     return words.every(w => text.includes(w));
   }));
 }
+const lastBackup = () => Number(localStorage.getItem('goatshistory.backup')) || 0;
+// يبدأ الأسبوع الأول من تسجيل أول رأس
+function backupDue() {
+  if (!goats.size) return false;
+  const from = lastBackup() || Math.min(...[...goats.values()].map(g => g.createdAt || 0));
+  return daysBetween(iso(new Date(from)), today()) >= BACKUP_EVERY_DAYS;
+}
 function herdPage() {
   if (!goats.size) return `<div class="head"><h1>القطيع</h1></div><div class="empty"><img src="icons/icon.svg" alt=""><p>أضف أول رأس، ثم سجّل ولاداته وتحصيناته وعلاجه.</p><button class="main" data-act="add-goat">إضافة رأس</button><p class="soft small" style="margin:16px 0 0">عندك نسخة محفوظة؟ <a href="#/backup" style="color:var(--main)">استعدها من هنا</a></p></div>`;
   return `<div class="head"><h1>القطيع</h1></div>
   <div class="row" style="margin-bottom:14px">${active().length ? '<button class="main" data-act="pick-event">تسجيل حدث</button>' : ''}<button data-act="add-goat">إضافة رأس</button></div>
+  ${backupDue() ? '<div class="note"><p>حان موعد النسخة الأسبوعية.</p><div class="row"><button class="main" data-act="export">إرسال النسخة إلى واتساب</button></div></div>' : ''}
   <input type="search" id="q" placeholder="ابحث بالاسم أو الرقم" aria-label="بحث" value="${esc(query)}">
   <div id="rows" style="margin-top:14px">${herdRows()}</div>`;
 }
@@ -251,12 +260,15 @@ function summaryPage() {
 }
 
 function backupPage() {
-  const last = Number(localStorage.getItem('goatshistory.backup'));
+  const last = lastBackup();
   return `<div class="head"><h1>النسخ الاحتياطي</h1></div>
-  <p>بياناتك محفوظة على هذا الجهاز فقط، ولا تُرفع إلى GitHub ولا إلى أي مكان. احفظ نسخة في الملفات أو iCloud من وقت لآخر.</p>
+  <p>بياناتك محفوظة على هذا الجهاز فقط، ولا تُرفع إلى أي مكان. كل أسبوع يذكّرك التطبيق في الشاشة الرئيسية بإرسال نسخة إلى واتساب.</p>
+  <p>اضغط الزر، ثم اختر واتساب من القائمة، وأرسل الملف إلى نفسك أو إلى شخص تثق به.</p>
   <p class="soft">${last ? `آخر نسخة: ${fmt(iso(new Date(last)))}` : 'لم تحفظ نسخة بعد.'}</p>
-  <div class="row"><button class="main" data-act="export">حفظ نسخة</button><button data-act="import">استعادة نسخة</button></div>
+  <div class="row"><button class="main" data-act="export">إرسال نسخة إلى واتساب</button><button data-act="import">استعادة نسخة</button></div>
   <input type="file" id="file" accept=".json,application/json" hidden>
+  <h2>كيف تستعيد النسخة؟</h2>
+  <p>افتح ملف النسخة في واتساب، ثم زر المشاركة، ثم «حفظ في الملفات». بعدها اضغط «استعادة نسخة» هنا واختر الملف.</p>
   <h2>التثبيت على الآيفون</h2>
   <p>افتح الصفحة في Safari، ثم زر المشاركة، ثم «إضافة إلى الشاشة الرئيسية». ابدأ التسجيل من الأيقونة نفسها، لأن بياناتها منفصلة عن بيانات Safari، وقد يحذف Safari بيانات الصفحة غير المثبتة إذا تركتها أسبوعًا.</p>`;
 }
