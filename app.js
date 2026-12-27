@@ -34,10 +34,12 @@ const hijri = new Intl.DateTimeFormat('ar-u-ca-islamic-umalqura-nu-latn', { day:
 const fmt = s => s ? greg.format(toDate(s)) : '';
 const fmtBoth = s => s ? `${fmt(s)} · ${hijri.format(toDate(s))}` : '';
 const money = n => `${n.toLocaleString('en-US')} ريال`;
+// ٠-٩ و ۰-۹ إلى 0-9
+const latin = v => String(v ?? '').replace(/[٠-٩]/g, d => d.charCodeAt(0) - 0x660).replace(/[۰-۹]/g, d => d.charCodeAt(0) - 0x6f0);
+const latinTag = g => g.tag ? { ...g, tag: latin(g.tag) } : g;
 // يقبل الأرقام العربية والفاصلة العربية. يعيد null للفارغ و NaN لغير الصالح.
 const num = v => {
-  const s = String(v ?? '').trim()
-    .replace(/[٠-٩]/g, d => d.charCodeAt(0) - 0x660).replace(/[۰-۹]/g, d => d.charCodeAt(0) - 0x6f0)
+  const s = latin(v).trim()
     .replace(/[٬\s]/g, '').replace(/,(?=\d{3}(\D|$))/g, '').replace(/[٫,،]/g, '.');
   return s === '' ? null : /^\d+(\.\d+)?$/.test(s) ? Number(s) : NaN;
 };
@@ -153,8 +155,8 @@ function groupList(k) {
 }
 const numGrid = list => list.length ? `<div class="nums">${list.sort(byTag).map(numLink).join('')}</div>` : '<p class="soft">لا توجد نتائج هنا</p>';
 function herdRows() {
-  const q = query.trim().toLowerCase();
-  return numGrid(active().filter(g => !q || [label(g), g.tag, g.breed, g.color].join(' ').toLowerCase().includes(q)));
+  const q = latin(query).trim().toLowerCase();
+  return numGrid(active().filter(g => !q || latin([label(g), g.tag, g.breed, g.color].join(' ')).toLowerCase().includes(q)));
 }
 function herdPage() {
   if (!goats.size) return `<div class="head"><h1>القطيع</h1></div><div class="empty"><img src="icons/icon.svg" alt=""><p>أضف أول رأس، ثم سجّل ولاداته وتحصيناته وعلاجه.</p><button class="main" data-act="add-goat">إضافة رأس</button><p class="soft small" style="margin:16px 0 0">عندك نسخة محفوظة؟ <a href="#/backup" style="color:var(--main)">استعدها من هنا</a></p></div>`;
@@ -299,7 +301,7 @@ function goatForm(g, after, title) {
     const source = txt(d, 'source');
     const n = stamp({
       ...g, id: g.id || uid(), createdAt: g.createdAt || Date.now(), photo,
-      name: txt(d, 'name'), tag: txt(d, 'tag'), sex: txt(d, 'sex'), birth: txt(d, 'birth'), breed: txt(d, 'breed'), color: txt(d, 'color'), source,
+      name: txt(d, 'name'), tag: latin(txt(d, 'tag')), sex: txt(d, 'sex'), birth: txt(d, 'birth'), breed: txt(d, 'breed'), color: txt(d, 'color'), source,
       acquired: source === 'born' ? '' : txt(d, 'acquired'), price: source === 'bought' ? readNum(d, 'price', 'السعر') : null,
       mother: txt(d, 'mother'), father: txt(d, 'father'), notes: txt(d, 'notes'),
     });
@@ -434,7 +436,7 @@ async function importData(file) {
   const bad = data.goats.length + data.events.length - gs.length - es.length;
   if (!confirm(`في النسخة ${gs.length} من الرؤوس و${es.length} من الأحداث.${bad ? ` سيتم تجاهل ${bad} من السجلات التالفة.` : ''}\nستُدمج مع بياناتك الحالية، ويبقى الأحدث عند التكرار. متابعة؟`)) return;
   const newer = (m, x) => !m.has(x.id) || (x.updatedAt || 0) > (m.get(x.id).updatedAt || 0);
-  await commit([...gs.filter(g => newer(goats, g)).map(g => ['goats', 'put', g]), ...es.filter(e => newer(events, e)).map(e => ['events', 'put', e])]);
+  await commit([...gs.filter(g => newer(goats, g)).map(g => ['goats', 'put', latinTag(g)]), ...es.filter(e => newer(events, e)).map(e => ['events', 'put', e])]);
   render(); toast('تمت الاستعادة');
 }
 
@@ -525,6 +527,11 @@ sheet.addEventListener('submit', async ev => {
   finally { saving = false; }
 });
 document.addEventListener('input', ev => {
+  const t = ev.target;
+  if ((t.name === 'tag' || t.id === 'q' || t.inputMode) && !ev.isComposing && latin(t.value) !== t.value) {
+    const at = t.selectionStart;
+    t.value = latin(t.value); t.setSelectionRange(at, at);
+  }
   if (ev.target.id === 'q') { query = ev.target.value; $('#rows').innerHTML = herdRows(); }
 });
 document.addEventListener('change', async ev => {
@@ -548,7 +555,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && sh
 (async () => {
   try {
     db = await openDB();
-    for (const s of ['goats', 'events']) for (const x of await readAll(s)) mem[s].set(x.id, x);
+    for (const s of ['goats', 'events']) for (const x of await readAll(s)) mem[s].set(x.id, s === 'goats' ? latinTag(x) : x);
     render();
   } catch (err) {
     console.error(err);
