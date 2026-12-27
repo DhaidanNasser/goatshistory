@@ -18,7 +18,7 @@ const TYPES = {
   vaccine: { t: 'تحصين', f: ['title', 'cost', 'due'], title: 'اسم التحصين', due: 'موعد الجرعة القادمة', bulk: 1 },
   treat: { t: 'علاج', f: ['title', 'cost', 'due'], title: 'المرض أو الدواء', due: 'موعد المتابعة', bulk: 1 },
   mating: { t: 'تلقيح', f: ['sire', 'due'], due: 'الولادة المتوقعة', female: 1, bulk: 1 },
-  preg: { t: 'فحص حمل', f: ['result', 'due'], due: 'الولادة المتوقعة', female: 1, bulk: 1 },
+  preg: { t: 'فحص حمل', f: ['result', 'fetus', 'due'], due: 'الولادة المتوقعة', female: 1, bulk: 1 },
   birth: { t: 'ولادة', f: ['count'], female: 1 },
   abort: { t: 'إجهاض', f: [], female: 1 },
   weight: { t: 'وزن', f: ['value'], value: 'الوزن', unit: 'كجم' },
@@ -73,6 +73,7 @@ const plural = (n, one, two, few, many) => {
   return `${n} ${r >= 3 && r <= 10 ? few : many}`;
 };
 const pDays = n => plural(n, 'يوم', 'يومين', 'أيام', 'يومًا');
+const pFetus = n => plural(n, 'جنين واحد', 'جنينان', 'أجنة', 'جنينًا');
 const pHeads = n => plural(n, 'رأس واحد', 'رأسان', 'رؤوس', 'رأسًا');
 function age(from, to = today()) {
   if (!from || from > to) return '';
@@ -138,7 +139,7 @@ function descendants(id, seen = new Set()) {
 }
 // حالة الحمل للأنثى: تُعد حاملًا بعد التلقيح أو الفحص الإيجابي، حتى ولادة أو إجهاض أو فحص سلبي
 function pregnancy(evs) {
-  const p = { yes: false, confirmed: false, due: null };
+  const p = { yes: false, confirmed: false, due: null, fetus: null };
   for (const e of evs) {
     if (e.type === 'birth' || e.type === 'abort' || (e.type === 'preg' && e.result === 'no')) break;
     if (e.type !== 'mating' && e.type !== 'preg') continue;
@@ -146,6 +147,7 @@ function pregnancy(evs) {
     if (e.due && !p.due) p.due = e;
     if (e.type === 'mating') break;
     p.confirmed = true;
+    p.fetus ??= e.fetus ?? null;
   }
   return p;
 }
@@ -233,6 +235,7 @@ function herdPage() {
 function eventLine(e) {
   const T = TYPES[e.type], bits = [];
   if (e.type === 'preg') bits.push(PREG[e.result === 'no' ? 'no' : 'yes']);
+  if (e.fetus) bits.push(pFetus(e.fetus));
   if (e.count) bits.push(plural(e.count, 'مولود واحد', 'توأم', 'مواليد', 'مولودًا'));
   if (e.value != null) bits.push(`${e.value} ${T.unit}`);
   if (e.title) bits.push(e.title);
@@ -249,11 +252,11 @@ function goatPage(id) {
   const g = goats.get(id);
   if (!g) return '<div class="empty"><p>هذا الرأس غير موجود.</p><a href="#/">العودة إلى القطيع</a></div>';
   const evs = eventsOf(id), exit = exitOf(id), kids = kidsOf(id), weight = evs.find(e => e.type === 'weight');
-  const preg = pregState(g), sure = pregnancy(evs).confirmed;
+  const preg = pregState(g), { confirmed: sure, fetus } = pregnancy(evs);
   const due = dues().filter(d => d.g === g);
   const facts = [
     ['الحالة', exit ? TYPES[exit.type].exit : 'في القطيع'],
-    ['حالة الحمل', preg === 'yes' && !sure ? 'حامل (حسب التلقيح، بدون فحص)' : PREG[preg]],
+    ['حالة الحمل', preg === 'yes' && !sure ? 'حامل (حسب التلقيح، بدون فحص)' : [PREG[preg], preg === 'yes' && fetus && pFetus(fetus)].filter(Boolean).join(' · ')],
     [exit ? 'العمر عند الخروج' : 'العمر', age(g.birth, exit?.date)],
     ['تاريخ الميلاد', fmtBoth(g.birth)], ['السلالة', g.breed], ['اللون', g.color],
     ['المصدر', [SOURCES[g.source], g.source !== 'born' && fmt(g.acquired)].filter(Boolean).join(' · ')],
@@ -394,8 +397,9 @@ function drawColors(picked) {
   $('#colors').innerHTML = [...used].map(k => `<label class="c-${k}"><input type="radio" name="tagColor" value="${k}" ${k === picked ? 'checked' : ''}>${COLORS[k][0]}</label>`).join('')
     + (rest.length ? `<select id="more" aria-label="إضافة لون آخر">${options(rest.map(k => [k, COLORS[k][0]]), '', '+ لون آخر')}</select>` : '');
 }
-// لا موعد ولادة مع نتيجة «غير حامل»
+// لا موعد ولادة ولا أجنة مع نتيجة «غير حامل»
 function syncResult() {
+  if ($('#fetus')) $('#fetus').hidden = $('[name=result]:checked', sheet)?.value === 'no';
   if ($('#due')) $('#due').hidden = $('[name=result]:checked', sheet)?.value === 'no';
 }
 function syncSource() {
@@ -435,6 +439,7 @@ function eventForm(goat, e = {}) {
     if (has('title')) x.title = txt(d, 'title');
     if (has('sire')) x.sire = txt(d, 'sire');
     if (has('result')) x.result = txt(d, 'result') === 'no' ? 'no' : 'yes';
+    if (has('fetus')) x.fetus = x.result === 'yes' ? Number(d.get('fetus')) || null : null;
     if (has('due') && x.result !== 'no') { x.due = txt(d, 'due'); if (x.due && x.due < date) throw new Invalid('الموعد القادم قبل تاريخ الحدث'); }
     if (has('cost')) x.cost = readNum(d, 'cost', 'التكلفة');
     if (has('price')) x.price = readNum(d, 'price', 'السعر');
@@ -457,8 +462,9 @@ function eventForm(goat, e = {}) {
       if (k === 'value') parts.push(field(`${T.value} (${T.unit})`, `<input name="value" inputmode="decimal" value="${v('value')}">`));
       if (k === 'cost') parts.push(field(bulk ? 'التكلفة لكل رأس (ريال)' : 'التكلفة (ريال)', `<input name="cost" inputmode="decimal" value="${v('cost')}">`));
       if (k === 'price') parts.push(field('سعر البيع (ريال)', `<input name="price" inputmode="decimal" value="${v('price')}">`));
-      if (k === 'count') parts.push(field('عدد المواليد', `<input name="count" inputmode="numeric" value="${v('count') || 1}">`));
+      if (k === 'count') parts.push(field('عدد المواليد', `<input name="count" inputmode="numeric" value="${v('count') || (goat && pregnancy(eventsOf(goat.id)).fetus) || 1}">`));
       if (k === 'result') parts.push(`<fieldset><legend>النتيجة</legend>${seg('result', Object.entries(PREG), e.result || 'yes')}</fieldset>`);
+      if (k === 'fetus') parts.push(`<fieldset id="fetus"><legend>عدد الأجنة</legend>${seg('fetus', [['', 'غير معروف'], ...[1, 2, 3, 4, 5].map(n => [String(n), n])], String(e.fetus ?? ''))}</fieldset>`);
       if (k === 'sire') parts.push(field('الفحل', `<select name="sire">${options([...goats.values()].filter(g => g.sex === 'm').sort(byLabel).map(g => [g.id, label(g)]), e.sire, 'غير محدد')}</select>`));
       if (k === 'due') parts.push(`<div id="due">${field(T.due + (T === TYPES.mating ? '' : ' (اختياري)'), `<input type="date" name="due" value="${esc(e.due ?? (T === TYPES.mating && date ? addDays(date, PREGNANCY_DAYS) : ''))}">`)}</div>`);
     }
@@ -518,7 +524,7 @@ function readBackup(text) {
   const okDate = s => !s || isDate(s), okNum = n => n == null || Number.isFinite(n);
   const gs = data.goats.filter(g => g && typeof g.id === 'string' && g.id && ['f', 'm'].includes(g.sex) && okDate(g.birth) && okDate(g.acquired) && okNum(g.price) && (!g.photo || /^data:image\//.test(g.photo)));
   const ids = new Set([...goats.keys(), ...gs.map(g => g.id)]);
-  const es = data.events.filter(e => e && typeof e.id === 'string' && e.id && Object.hasOwn(TYPES, e.type) && isDate(e.date) && okDate(e.due) && ids.has(e.goat) && ['price', 'cost', 'value', 'count'].every(k => okNum(e[k])));
+  const es = data.events.filter(e => e && typeof e.id === 'string' && e.id && Object.hasOwn(TYPES, e.type) && isDate(e.date) && okDate(e.due) && ids.has(e.goat) && ['price', 'cost', 'value', 'count', 'fetus'].every(k => okNum(e[k])));
   const bad = data.goats.length + data.events.length - gs.length - es.length;
   return { gs, es, bad };
 }
