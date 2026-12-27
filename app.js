@@ -5,11 +5,13 @@ const PREGNANCY_DAYS = 150;
 const BACKUP_EVERY_DAYS = 7;
 const BREEDS = ['عارضي', 'شامي', 'حبسي', 'نجدي', 'حجازي', 'تهامي', 'جبلي', 'نوبي', 'بور', 'سانين', 'بلدي', 'هجين'];
 const SOURCES = { born: 'مولود عندي', bought: 'شراء', gift: 'هدية' };
-// لون بطاقة الرقم، والأصفر هو الافتراضي. الكلمات بدون همزات (انظر norm)
+// لون بطاقة الرقم، والأبيض هو الافتراضي. الكلمات بدون همزات (انظر norm)
+const BASE_COLORS = ['white', 'blue'];
 const COLORS = {
   yellow: ['أصفر', 'اصفر', 'صفراء', 'صفرا'], blue: ['أزرق', 'ازرق', 'زرقاء', 'زرقا'], red: ['أحمر', 'احمر', 'حمراء', 'حمرا'],
   green: ['أخضر', 'اخضر', 'خضراء', 'خضرا'], orange: ['برتقالي', 'برتقالي', 'برتقالية'], white: ['أبيض', 'ابيض', 'بيضاء', 'بيضا'],
   pink: ['وردي', 'وردي', 'وردية', 'زهري'], purple: ['بنفسجي', 'بنفسجي', 'بنفسجية', 'موف'], black: ['أسود', 'اسود', 'سوداء', 'سودا'],
+  brown: ['بني', 'بني', 'بنية'], gray: ['رمادي', 'رمادي', 'رمادية', 'رصاصي'], sky: ['سماوي', 'سماوي', 'سماوية'],
 };
 // f: الحقول الظاهرة لكل نوع. exit: يخرج الرأس من القطيع.
 const TYPES = {
@@ -45,8 +47,8 @@ const money = n => `${n.toLocaleString('en-US')} ريال`;
 // ٠-٩ و ۰-۹ إلى 0-9
 const latin = v => String(v ?? '').replace(/[٠-٩]/g, d => d.charCodeAt(0) - 0x660).replace(/[۰-۹]/g, d => d.charCodeAt(0) - 0x6f0);
 const norm = v => latin(v).replace(/[أإآ]/g, 'ا').toLowerCase();
-const colorOf = g => Object.hasOwn(COLORS, g.tagColor ?? '') ? g.tagColor : 'yellow';
-const tagText = g => g.tag ? g.tag + (colorOf(g) === 'yellow' ? '' : ` ${COLORS[colorOf(g)][0]}`) : '';
+const colorOf = g => Object.hasOwn(COLORS, g.tagColor ?? '') ? g.tagColor : 'white';
+const tagText = g => g.tag ? `${g.tag} ${COLORS[colorOf(g)][0]}` : '';
 // «45 ازرق» ← الرقم 45 واللون blue
 function splitTag(text) {
   let color = '';
@@ -351,7 +353,7 @@ function goatForm(g, after, title) {
   openSheet(title || (isNew ? 'إضافة رأس' : 'تعديل البيانات'), `
     <div class="photo"><span id="preview">${photo ? pic(g) : '<span class="pic"></span>'}</span><label>اختيار صورة<input type="file" id="photo" accept="image/*"></label><button type="button" class="text bad" data-act="no-photo" ${photo ? '' : 'hidden'}>إزالة</button></div>
     <div class="two">${field('الاسم', `<input name="name" value="${esc(g.name)}" autocomplete="off">`)}${field('رقم الأذن', `<input name="tag" value="${esc(g.tag)}" autocomplete="off">`)}</div>
-    <fieldset><legend>لون الرقم</legend><div class="colors">${Object.entries(COLORS).map(([k, [t]]) => `<label class="c-${k}"><input type="radio" name="tagColor" value="${k}" ${k === colorOf(g) ? 'checked' : ''}>${t}</label>`).join('')}</div></fieldset>
+    <fieldset><legend>لون الرقم</legend><div class="colors" id="colors"></div></fieldset>
     <fieldset><legend>الجنس</legend>${seg('sex', [['f', 'أنثى'], ['m', 'ذكر']], g.sex || 'f')}</fieldset>
     ${field('تاريخ الميلاد (تقريبي إن لم تعرفه)', `<input type="date" name="birth" max="${today()}" value="${esc(g.birth)}">`)}
     <div class="two">${field('السلالة', `<input name="breed" list="breeds" value="${esc(g.breed)}" autocomplete="off">`)}${field('اللون', `<input name="color" value="${esc(g.color)}" autocomplete="off">`)}</div>
@@ -374,13 +376,23 @@ function goatForm(g, after, title) {
     if (!n.name && !n.tag && !n.mother) throw new Invalid('اكتب الاسم أو رقم الأذن');
     if (n.birth > today() || n.acquired > today()) throw new Invalid('التاريخ في المستقبل');
     if (n.sex !== g.sex && !isNew && (kidsOf(g.id).length || eventsOf(g.id).some(e => TYPES[e.type].female))) throw new Invalid('لا يمكن تغيير الجنس لوجود أبناء أو أحداث مرتبطة به');
-    const twin = n.tag && active().find(x => x.id !== n.id && x.tag === n.tag && colorOf(x) === colorOf(n));
-    if (twin && !confirm(`الرقم ${tagText(n)} مستخدم مع «${label(twin)}». هل تريد الحفظ؟`)) return;
+    // الرقم واللون معًا لا يتكرران، حتى مع من خرج من القطيع. لا يُفحص إن لم يتغيرا حتى يمكن تعديل سجل قديم مكرر
+    const key = x => norm(x.tag).replace(/\s/g, '') + colorOf(x);
+    const twin = n.tag && (isNew || key(n) !== key(g)) && [...goats.values()].find(x => x.id !== n.id && x.tag && key(x) === key(n));
+    if (twin) throw new Invalid(`الرقم ${tagText(n)} مسجل من قبل${twin.name ? ` باسم «${twin.name}»` : ''} (${stateOf(twin)[1]}). غيّر الرقم أو اللون.`);
     await commit([['goats', 'put', n]]);
     closeSheet(); toast('تم الحفظ');
     after ? after(n) : location.hash === `#/goat/${n.id}` ? render() : (location.hash = `#/goat/${n.id}`);
   });
   syncSource();
+  drawColors(colorOf(g));
+}
+// الأبيض والأزرق دائمًا، ومعهما كل لون مستخدم في القطيع، والباقي في قائمة «لون آخر»
+function drawColors(picked) {
+  const used = new Set([...BASE_COLORS, ...[...goats.values()].filter(g => g.tag).map(colorOf), picked]);
+  const rest = Object.keys(COLORS).filter(k => !used.has(k));
+  $('#colors').innerHTML = [...used].map(k => `<label class="c-${k}"><input type="radio" name="tagColor" value="${k}" ${k === picked ? 'checked' : ''}>${COLORS[k][0]}</label>`).join('')
+    + (rest.length ? `<select id="more" aria-label="إضافة لون آخر">${options(rest.map(k => [k, COLORS[k][0]]), '', '+ لون آخر')}</select>` : '');
 }
 // لا موعد ولادة مع نتيجة «غير حامل»
 function syncResult() {
@@ -592,11 +604,12 @@ document.addEventListener('input', ev => {
 });
 document.addEventListener('change', async ev => {
   const t = ev.target;
+  if (t.id === 'more' && t.value) drawColors(t.value);
   if (t.name === 'source') syncSource();
   if (t.name === 'result') syncResult();
   if (t.name === 'tag') {
     const { tag, color } = splitTag(t.value);
-    if (color) { t.value = tag; $(`[name=tagColor][value=${color}]`, sheet).checked = true; }
+    if (color) { t.value = tag; drawColors(color); }
   }
   if (t.id === 'year') { year = +t.value; render(); }
   if (t.id === 'file' && t.files[0]) { const f = t.files[0]; t.value = ''; try { await importData(f); } catch (err) { fail(err); } }
