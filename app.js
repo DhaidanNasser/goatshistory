@@ -257,9 +257,6 @@ function backupPage() {
   <p class="soft">${last ? `آخر نسخة: ${fmt(iso(new Date(last)))}` : 'لم تحفظ نسخة بعد.'}</p>
   <div class="row"><button class="main" data-act="export">حفظ نسخة</button><button data-act="import">استعادة نسخة</button></div>
   <input type="file" id="file" accept=".json,application/json" hidden>
-  <h2>بيانات تجريبية</h2>
-  ${demoGoats().length ? `<p>في القطيع ${pHeads(demoGoats().length)} للتجربة. الحذف يزيلها مع أحداثها فقط، ويبقى ما أضفته أنت.</p><div class="row"><button class="bad" data-act="demo-del">حذف البيانات التجريبية</button></div>`
-    : '<p>قطيع وهمي لتجربة التطبيق، تحذفه بضغطة واحدة متى شئت.</p><div class="row"><button data-act="demo-add">إضافة بيانات تجريبية</button></div>'}
   <h2>التثبيت على الآيفون</h2>
   <p>افتح الصفحة في Safari، ثم زر المشاركة، ثم «إضافة إلى الشاشة الرئيسية». ابدأ التسجيل من الأيقونة نفسها، لأن بياناتها منفصلة عن بيانات Safari، وقد يحذف Safari بيانات الصفحة غير المثبتة إذا تركتها أسبوعًا.</p>`;
 }
@@ -463,39 +460,12 @@ async function importData(file) {
   render(); toast('تمت الاستعادة');
 }
 
-/* ───── بيانات تجريبية: معرّفاتها تبدأ بـ demo- لتُحذف وحدها ───── */
-const demoGoats = () => [...goats.values()].filter(g => g.id.startsWith('demo-'));
-function demoOps() {
-  const ago = n => addDays(today(), -n), ops = [];
-  let n = 0;
-  const goat = (k, name, tag, sex, days, breed, color, more = {}) => ops.push(['goats', 'put', stamp({
-    id: `demo-${k}`, createdAt: Date.now(), photo: null, name, tag, sex, birth: ago(days), breed, color, source: 'born', acquired: '', price: null, mother: '', father: '', notes: '',
-    ...more, ...(more.mother && { mother: `demo-${more.mother}` }), ...(more.father && { father: `demo-${more.father}` }),
-  })]);
-  const ev = (k, type, days, more = {}) => ops.push(['events', 'put', stamp({
-    id: `demo-e${++n}`, goat: `demo-${k}`, type, date: ago(days), note: '', done: false, createdAt: Date.now() + n, ...more, ...(more.sire && { sire: `demo-${more.sire}` }),
-  })]);
-  goat('sire', 'شاهين', '901', 'm', 1500, 'عارضي', 'أسود', { tagColor: 'black', source: 'bought', acquired: ago(900), price: 3200, notes: 'فحل القطيع' });
-  goat('reem', 'الريم', '902', 'f', 1400, 'عارضي', 'أسود', { source: 'bought', acquired: ago(900), price: 1800 });
-  goat('ghazal', 'غزال', '903', 'f', 1250, 'شامي', 'بني', { tagColor: 'blue', source: 'bought', acquired: ago(700), price: 2500 });
-  goat('najma', 'نجمة', '904', 'f', 1100, 'حبسي', 'أبيض', { tagColor: 'green', source: 'gift', acquired: ago(600) });
-  goat('warda', 'وردة', '905', 'f', 520, 'عارضي', 'أسود بغرة بيضاء', { mother: 'reem', father: 'sire' });
-  goat('saqr', 'صقر', '906', 'm', 520, 'عارضي', 'أسود', { mother: 'reem', father: 'sire' });
-  goat('lulu', 'لولو', '907', 'f', 75, 'هجين', 'بني', { tagColor: 'red', mother: 'ghazal', father: 'sire' });
-  goat('kid', '', '', 'm', 75, 'هجين', 'بني فاتح', { mother: 'ghazal', father: 'sire' });
-  goat('dana', 'دانة', '908', 'f', 1900, 'بلدي', 'رمادي', { source: 'bought', acquired: ago(1000), price: 900 });
-  ev('reem', 'mating', 670, { sire: 'sire', due: ago(520) }); ev('reem', 'birth', 520, { count: 2 });
-  ev('reem', 'mating', 145, { sire: 'sire', due: ago(-5) });
-  ev('ghazal', 'mating', 225, { sire: 'sire', due: ago(75) }); ev('ghazal', 'birth', 75, { count: 2, note: 'ولادة سهلة' });
-  ev('ghazal', 'milk', 20, { value: 2.4 }); ev('ghazal', 'milk', 5, { value: 2.1 });
-  ev('najma', 'mating', 60, { sire: 'sire', due: ago(-90) });
-  ev('najma', 'treat', 12, { title: 'التهاب الضرع', cost: 85, due: ago(2) });
-  for (const k of ['sire', 'reem', 'ghazal', 'najma', 'warda']) ev(k, 'vaccine', 176, { title: 'التسمم المعوي', cost: 6, due: ago(-6) });
-  ev('lulu', 'weight', 74, { value: 3.2 }); ev('lulu', 'weight', 40, { value: 8.5 }); ev('lulu', 'weight', 8, { value: 13.6 });
-  ev('warda', 'note', 30, { title: 'قص الأظلاف', due: ago(-20) });
-  ev('saqr', 'weight', 60, { value: 42 }); ev('saqr', 'sale', 45, { price: 1650, title: 'أبو محمد' });
-  ev('dana', 'death', 100, { title: 'كبر السن' });
-  return ops;
+/* ───── إزالة البيانات التجريبية التي أضافتها نسخة سابقة ───── */
+// ما تغيّر اسمه أو رقمه يبقى، فقد يكون المستخدم حوّله إلى رأس حقيقي
+const OLD_DEMO = { sire: 'شاهين901', reem: 'الريم902', ghazal: 'غزال903', najma: 'نجمة904', warda: 'وردة905', saqr: 'صقر906', lulu: 'لولو907', kid: '', dana: 'دانة908' };
+async function removeOldDemo() {
+  const ids = new Set(Object.keys(OLD_DEMO).filter(k => { const g = goats.get(`demo-${k}`); return g && (g.name || '') + (g.tag || '') === OLD_DEMO[k]; }).map(k => `demo-${k}`));
+  if (ids.size) await commit([...[...ids].map(id => ['goats', 'delete', id]), ...[...events.values()].filter(e => ids.has(e.goat)).map(e => ['events', 'delete', e.id])]);
 }
 
 /* ───── التفاعل ───── */
@@ -523,14 +493,6 @@ const actions = {
     if (!confirm(`حذف «${label(goats.get(id))}» مع كل تاريخه؟ لا يمكن التراجع.\nإذا بيع أو نفق فسجّل ذلك كحدث ليبقى تاريخه.`)) return;
     await commit([['goats', 'delete', id], ...eventsOf(id).map(e => ['events', 'delete', e.id])]);
     closeSheet(); location.hash = '#/'; toast('تم الحذف');
-  },
-  'demo-add': async () => { await commit(demoOps()); location.hash = '#/'; toast('أضيفت البيانات التجريبية'); },
-  'demo-del': async () => {
-    const list = demoGoats();
-    if (!confirm(`حذف ${pHeads(list.length)} من البيانات التجريبية مع كل أحداثها؟`)) return;
-    const ids = new Set(list.map(g => g.id));
-    await commit([...list.map(g => ['goats', 'delete', g.id]), ...[...events.values()].filter(e => ids.has(e.goat)).map(e => ['events', 'delete', e.id])]);
-    render(); toast('حذفت البيانات التجريبية');
   },
   export: exportData,
   import: () => $('#file').click(),
@@ -583,6 +545,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && sh
   try {
     db = await openDB();
     for (const s of ['goats', 'events']) for (const x of await readAll(s)) mem[s].set(x.id, s === 'goats' ? latinTag(x) : x);
+    await removeOldDemo().catch(console.error);
     render();
   } catch (err) {
     console.error(err);
