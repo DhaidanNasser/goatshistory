@@ -1,0 +1,506 @@
+'use strict';
+
+/* ───── ثوابت ───── */
+const PREGNANCY_DAYS = 150;
+const BACKUP_EVERY_DAYS = 30;
+const BREEDS = ['عارضي', 'شامي', 'حبسي', 'نجدي', 'حجازي', 'تهامي', 'جبلي', 'نوبي', 'بور', 'سانين', 'بلدي', 'هجين'];
+const SOURCES = { born: 'مولود عندي', bought: 'شراء', gift: 'هدية' };
+// f: الحقول الظاهرة لكل نوع. exit: يخرج الرأس من القطيع.
+const TYPES = {
+  vaccine: { t: 'تحصين', f: ['title', 'cost', 'due'], title: 'اسم التحصين', due: 'موعد الجرعة القادمة', bulk: 1 },
+  treat: { t: 'علاج', f: ['title', 'cost', 'due'], title: 'المرض أو الدواء', due: 'موعد المتابعة', bulk: 1 },
+  mating: { t: 'تلقيح', f: ['sire', 'due'], due: 'الولادة المتوقعة', female: 1, bulk: 1 },
+  birth: { t: 'ولادة', f: ['count'], female: 1 },
+  abort: { t: 'إجهاض', f: [], female: 1 },
+  weight: { t: 'وزن', f: ['value'], value: 'الوزن', unit: 'كجم' },
+  milk: { t: 'حليب', f: ['value'], value: 'كمية الحليب', unit: 'لتر', female: 1 },
+  note: { t: 'ملاحظة', f: ['title', 'due'], title: 'العنوان', due: 'تذكير بتاريخ', bulk: 1 },
+  sale: { t: 'بيع', f: ['price', 'title'], title: 'المشتري', exit: 'مباع' },
+  death: { t: 'نفوق', f: ['title'], title: 'السبب', exit: 'نافق' },
+  slaughter: { t: 'ذبح', f: ['title'], title: 'المناسبة', exit: 'مذبوح' },
+  lost: { t: 'فقدان', f: [], exit: 'مفقود' },
+};
+
+/* ───── أدوات ───── */
+const $ = (s, r = document) => r.querySelector(s);
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+const uid = () => crypto.randomUUID?.() ?? Date.now().toString(36) + Math.random().toString(36).slice(2);
+const iso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const today = () => iso(new Date());
+const toDate = s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
+const addDays = (s, n) => { const d = toDate(s); d.setDate(d.getDate() + n); return iso(d); };
+const daysBetween = (a, b) => Math.round((toDate(b) - toDate(a)) / 864e5);
+const greg = new Intl.DateTimeFormat('ar-u-ca-gregory-nu-latn', { day: 'numeric', month: 'long', year: 'numeric' });
+const hijri = new Intl.DateTimeFormat('ar-u-ca-islamic-umalqura-nu-latn', { day: 'numeric', month: 'long', year: 'numeric' });
+const fmt = s => s ? greg.format(toDate(s)) : '';
+const fmtBoth = s => s ? `${fmt(s)} · ${hijri.format(toDate(s))}` : '';
+const money = n => `${n.toLocaleString('en-US')} ريال`;
+// يقبل الأرقام العربية والفاصلة العربية. يعيد null للفارغ و NaN لغير الصالح.
+const num = v => {
+  const s = String(v ?? '').trim()
+    .replace(/[٠-٩]/g, d => d.charCodeAt(0) - 0x660).replace(/[۰-۹]/g, d => d.charCodeAt(0) - 0x6f0)
+    .replace(/[٬\s]/g, '').replace(/,(?=\d{3}(\D|$))/g, '').replace(/[٫,،]/g, '.');
+  return s === '' ? null : /^\d+(\.\d+)?$/.test(s) ? Number(s) : NaN;
+};
+const plural = (n, one, two, few, many) => {
+  if (n === 1) return one;
+  if (n === 2) return two;
+  const r = n % 100;
+  return `${n} ${r >= 3 && r <= 10 ? few : many}`;
+};
+const pDays = n => plural(n, 'يوم', 'يومين', 'أيام', 'يومًا');
+const pHeads = n => plural(n, 'رأس واحد', 'رأسان', 'رؤوس', 'رأسًا');
+function age(from, to = today()) {
+  if (!from || from > to) return '';
+  const a = toDate(from), b = toDate(to);
+  let m = (b.getFullYear() - a.getFullYear()) * 12 + b.getMonth() - a.getMonth();
+  if (b.getDate() < a.getDate()) m--;
+  if (m < 1) { const d = daysBetween(from, to); return d ? pDays(d) : 'مولود اليوم'; }
+  const y = Math.floor(m / 12), r = m % 12;
+  return [y && plural(y, 'سنة', 'سنتان', 'سنوات', 'سنة'), r && plural(r, 'شهر', 'شهران', 'أشهر', 'شهرًا')].filter(Boolean).join(' و');
+}
+let toastTimer;
+function toast(msg) {
+  const t = $('#toast');
+  t.textContent = msg; t.classList.add('on');
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('on'), 2600);
+}
+
+/* ───── التخزين (IndexedDB على الجهاز) ───── */
+let db;
+const goats = new Map(), events = new Map();
+const mem = { goats, events };
+const openDB = () => new Promise((ok, no) => {
+  const r = indexedDB.open('goatshistory', 1);
+  r.onupgradeneeded = () => { r.result.createObjectStore('goats', { keyPath: 'id' }); r.result.createObjectStore('events', { keyPath: 'id' }); };
+  r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error);
+});
+const readAll = s => new Promise((ok, no) => {
+  const r = db.transaction(s).objectStore(s).getAll();
+  r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error);
+});
+// ops: [المخزن, 'put'|'delete', القيمة أو المعرّف] تنفذ كلها أو لا شيء، ثم تحدّث الذاكرة
+function commit(ops) {
+  return new Promise((ok, no) => {
+    const tx = db.transaction(['goats', 'events'], 'readwrite');
+    for (const [s, op, v] of ops) tx.objectStore(s)[op](v);
+    tx.oncomplete = () => {
+      for (const [s, op, v] of ops) op === 'put' ? mem[s].set(v.id, v) : mem[s].delete(v);
+      ok();
+    };
+    tx.onerror = tx.onabort = () => no(tx.error);
+  });
+}
+const stamp = o => ({ ...o, updatedAt: Date.now() });
+
+/* ───── استعلامات ───── */
+const byDateDesc = (a, b) => b.date.localeCompare(a.date) || (b.createdAt || 0) - (a.createdAt || 0);
+const eventsOf = id => [...events.values()].filter(e => e.goat === id).sort(byDateDesc);
+const exitOf = id => eventsOf(id).find(e => TYPES[e.type].exit);
+const kidsOf = id => [...goats.values()].filter(g => g.mother === id || g.father === id)
+  .sort((a, b) => (b.birth || '').localeCompare(a.birth || ''));
+const active = () => { const out = new Set([...events.values()].filter(e => TYPES[e.type].exit).map(e => e.goat)); return [...goats.values()].filter(g => !out.has(g.id)); };
+function label(g, depth = 0) {
+  if (!g) return 'غير معروف';
+  if (g.name) return g.name;
+  if (g.tag) return `رقم ${g.tag}`;
+  const m = goats.get(g.mother);
+  return m && depth < 5 ? `${g.sex === 'f' ? 'بنت' : 'ابن'} ${label(m, depth + 1)}` : 'بدون اسم';
+}
+const byLabel = (a, b) => label(a).localeCompare(label(b), 'ar', { numeric: true });
+function descendants(id, seen = new Set()) {
+  for (const k of kidsOf(id)) if (!seen.has(k.id)) { seen.add(k.id); descendants(k.id, seen); }
+  return seen;
+}
+function dues() {
+  const list = [];
+  for (const g of active()) {
+    const evs = eventsOf(g.id);
+    const lastMating = evs.find(e => e.type === 'mating');
+    for (const e of evs) {
+      if (!e.due || e.done) continue;
+      // موعد الولادة يخص آخر تلقيح فقط، وينتهي بتسجيل ولادة أو إجهاض بعده
+      if (e.type === 'mating' && (e !== lastMating || evs.some(x => (x.type === 'birth' || x.type === 'abort') && x.date >= e.date))) continue;
+      list.push({ g, e, left: daysBetween(today(), e.due) });
+    }
+  }
+  return list.sort((a, b) => a.left - b.left);
+}
+
+/* ───── أجزاء العرض ───── */
+const pic = g => g?.photo ? `<img class="pic" src="${esc(g.photo)}" alt="">` : `<span class="pic" aria-hidden="true">${esc([...label(g).replace(/^رقم /, '')][0])}</span>`;
+function goatRow(g) {
+  const exit = exitOf(g.id);
+  const info = [g.sex === 'f' ? 'أنثى' : 'ذكر', exit ? TYPES[exit.type].exit : age(g.birth), g.breed].filter(Boolean).join(' · ');
+  return `<li><a class="goat" href="#/goat/${encodeURIComponent(g.id)}">${pic(g)}<span class="grow"><span class="name">${esc(label(g))}</span><br><span class="soft small">${esc(info)}</span></span>${g.tag ? `<span class="tag">${esc(g.tag)}</span>` : ''}</a></li>`;
+}
+const leftText = n => n === 0 ? 'اليوم' : n === 1 ? 'غدًا' : n > 0 ? `بعد ${pDays(n)}` : `متأخر ${pDays(-n)}`;
+const dueTitle = e => e.type === 'mating' ? 'ولادة متوقعة' : [TYPES[e.type].t, e.title].filter(Boolean).join(': ');
+const link = g => g ? `<a href="#/goat/${encodeURIComponent(g.id)}">${esc(label(g))}</a>` : '';
+
+/* ───── الصفحات ───── */
+let filter = 'active', query = '';
+const FILTERS = { active: 'الموجود', f: 'إناث', m: 'ذكور', young: 'أقل من 6 أشهر', gone: 'خرج من القطيع' };
+
+function herdRows() {
+  const act = active();
+  let list = act;
+  if (filter === 'gone') { const s = new Set(act); list = [...goats.values()].filter(g => !s.has(g)); }
+  if (filter === 'f' || filter === 'm') list = act.filter(g => g.sex === filter);
+  if (filter === 'young') { const d = new Date(); d.setMonth(d.getMonth() - 6); list = act.filter(g => g.birth && g.birth > iso(d)); }
+  const q = query.trim().toLowerCase();
+  if (q) list = list.filter(g => [label(g), g.tag, g.breed, g.color].join(' ').toLowerCase().includes(q));
+  list.sort(byLabel);
+  return `<p class="soft small">${list.length ? pHeads(list.length) : 'لا توجد نتائج هنا'}</p>${list.length ? `<ul class="list">${list.map(goatRow).join('')}</ul>` : ''}`;
+}
+function herdPage() {
+  if (!goats.size) return `<div class="head"><h1>القطيع</h1></div><div class="empty"><img src="icons/icon.svg" alt=""><p>أضف أول رأس، ثم سجّل ولاداته وتحصيناته وعلاجه.</p><button class="main" data-act="add-goat">إضافة رأس</button><p class="soft small" style="margin:16px 0 0">عندك نسخة محفوظة؟ <a href="#/backup" style="color:var(--main)">استعدها من هنا</a></p></div>`;
+  const last = Number(localStorage.getItem('goatshistory.backup')) || 0;
+  const stale = Date.now() - last > BACKUP_EVERY_DAYS * 864e5;
+  return `<div class="head"><h1>القطيع</h1><button class="main" data-act="add-goat">إضافة رأس</button></div>
+  ${stale ? `<div class="note">${last ? 'مرّ أكثر من شهر على آخر نسخة احتياطية.' : 'لم تحفظ نسخة احتياطية بعد.'} <a href="#/backup">احفظ نسخة</a></div>` : ''}
+  <input type="search" id="q" placeholder="ابحث بالاسم أو الرقم" aria-label="بحث" value="${esc(query)}">
+  <div class="chips">${Object.entries(FILTERS).map(([k, t]) => `<button data-act="filter" data-k="${k}" aria-pressed="${k === filter}">${t}</button>`).join('')}</div>
+  <div id="rows">${herdRows()}</div>
+  ${active().length > 1 ? '<div class="row" style="margin-top:16px"><button data-act="bulk">تسجيل حدث لعدة رؤوس</button></div>' : ''}`;
+}
+
+function eventLine(e) {
+  const T = TYPES[e.type], bits = [];
+  if (e.count) bits.push(plural(e.count, 'مولود واحد', 'توأم', 'مواليد', 'مولودًا'));
+  if (e.value != null) bits.push(`${e.value} ${T.unit}`);
+  if (e.title) bits.push(e.title);
+  if (e.sire) bits.push(`الفحل: ${label(goats.get(e.sire))}`);
+  if (e.price != null) bits.push(money(e.price));
+  if (e.cost != null) bits.push(`التكلفة ${money(e.cost)}`);
+  return `<li class="${T.exit ? 'exit' : ''}"><div class="ev"><div class="grow"><span class="name">${T.t}</span>${bits.length ? ` · ${esc(bits.join(' · '))}` : ''}
+    <div class="soft small">${fmtBoth(e.date)}</div>
+    ${e.due ? `<div class="small">${T.due}: ${fmt(e.due)}${e.done ? ' (تم)' : ''}</div>` : ''}
+    ${e.note ? `<div class="pre">${esc(e.note)}</div>` : ''}</div>
+    <button class="text" data-act="edit-event" data-id="${esc(e.id)}" aria-label="تعديل ${T.t}">تعديل</button></div></li>`;
+}
+function goatPage(id) {
+  const g = goats.get(id);
+  if (!g) return '<div class="empty"><p>هذا الرأس غير موجود.</p><a href="#/">العودة إلى القطيع</a></div>';
+  const evs = eventsOf(id), exit = exitOf(id), kids = kidsOf(id), weight = evs.find(e => e.type === 'weight');
+  const due = dues().filter(d => d.g === g);
+  const facts = [
+    ['الحالة', exit ? TYPES[exit.type].exit : 'في القطيع'],
+    [exit ? 'العمر عند الخروج' : 'العمر', age(g.birth, exit?.date)],
+    ['تاريخ الميلاد', fmtBoth(g.birth)], ['السلالة', g.breed], ['اللون', g.color],
+    ['المصدر', [SOURCES[g.source], g.source !== 'born' && fmt(g.acquired)].filter(Boolean).join(' · ')],
+    ['سعر الشراء', g.price != null ? money(g.price) : ''], ['آخر وزن', weight ? `${weight.value} كجم` : ''],
+  ].filter(f => f[1]).map(([a, b]) => `<div><dt>${a}</dt><dd>${esc(b)}</dd></div>`).join('')
+    + [['الأم', goats.get(g.mother)], ['الأب', goats.get(g.father)]].filter(f => f[1]).map(([a, b]) => `<div><dt>${a}</dt><dd>${link(b)}</dd></div>`).join('');
+  return `<div class="head"><button class="text" data-act="home">‹ القطيع</button><button class="text" data-act="edit-goat" data-id="${esc(id)}">تعديل</button></div>
+  <div class="hero">${pic(g)}<div class="grow"><h1>${esc(label(g))}</h1><span class="soft">${g.sex === 'f' ? 'أنثى' : 'ذكر'}</span><br>${g.tag ? `<span class="tag">${esc(g.tag)}</span>` : ''}</div></div>
+  ${due.map(d => `<div class="note"><b>${esc(dueTitle(d.e))}</b> ${leftText(d.left)}، ${fmt(d.e.due)}</div>`).join('')}
+  <div class="row" style="margin-bottom:16px"><button class="main" data-act="add-event" data-id="${esc(id)}">تسجيل حدث</button></div>
+  <dl>${facts}</dl>
+  ${g.notes ? `<h2>ملاحظات</h2><p class="pre">${esc(g.notes)}</p>` : ''}
+  <h2>التاريخ</h2>${evs.length ? `<ol class="time">${evs.map(eventLine).join('')}</ol>` : '<p class="soft">لم تسجّل أي حدث بعد.</p>'}
+  ${kids.length ? `<h2>الأبناء (${kids.length})</h2><ul class="list">${kids.map(goatRow).join('')}</ul>` : ''}`;
+}
+
+function duePage() {
+  const all = dues();
+  const block = (t, l) => l.length ? `<h2>${t}</h2><ul class="list">${l.map(({ g, e, left }) => `<li class="due"><a class="grow" href="#/goat/${encodeURIComponent(g.id)}"><span class="name">${esc(label(g))}</span><br>${esc(dueTitle(e))}<br><span class="small ${left < 0 ? 'late' : 'soft'}">${leftText(left)} · ${fmt(e.due)}</span></a><button data-act="${e.type === 'mating' ? 'due-birth' : 'due-done'}" data-id="${esc(e.id)}">${e.type === 'mating' ? 'ولدت' : 'تم'}</button></li>`).join('')}</ul>` : '';
+  return `<div class="head"><h1>المواعيد</h1></div>${all.length
+    ? block('متأخرة', all.filter(d => d.left < 0)) + block('خلال أسبوع', all.filter(d => d.left >= 0 && d.left <= 7)) + block('لاحقًا', all.filter(d => d.left > 7))
+    : '<div class="empty"><p>لا توجد مواعيد قادمة.</p><p class="soft small">سجّل تلقيحًا ليُحسب موعد الولادة، أو تحصينًا مع موعد الجرعة القادمة.</p></div>'}`;
+}
+
+let year = new Date().getFullYear();
+function summaryPage() {
+  const act = active(), evs = [...events.values()].filter(e => e.date.startsWith(year + '-'));
+  const count = t => evs.filter(e => e.type === t).length;
+  const sum = (l, k) => l.reduce((s, x) => s + (x[k] || 0), 0);
+  const bought = [...goats.values()].filter(g => g.source === 'bought' && g.acquired?.startsWith(year + '-'));
+  const years = [...new Set([new Date().getFullYear(), year, ...[...events.values()].map(e => +e.date.slice(0, 4)), ...[...goats.values()].filter(g => g.source === 'bought' && g.acquired).map(g => +g.acquired.slice(0, 4))])].sort((a, b) => b - a);
+  const rows = [['الولادات', count('birth')], ['المواليد', sum(evs.filter(e => e.type === 'birth'), 'count')], ['الإجهاض', count('abort')], ['النفوق', count('death')], ['المباع', count('sale')], ['المذبوح', count('slaughter')], ['المفقود', count('lost')]];
+  const cash = [['مبيعات', sum(evs, 'price')], ['مشتريات', sum(bought, 'price')], ['تحصين وعلاج', sum(evs, 'cost')]];
+  const dl = r => `<dl>${r.map(([a, b]) => `<div><dt>${a}</dt><dd>${b}</dd></div>`).join('')}</dl>`;
+  return `<div class="head"><h1>الملخص</h1></div>
+  <div class="stats"><div><b>${act.length}</b><span>الموجود</span></div><div><b>${act.filter(g => g.sex === 'f').length}</b><span>إناث</span></div><div><b>${act.filter(g => g.sex === 'm').length}</b><span>ذكور</span></div></div>
+  <div class="head" style="margin:28px 0 10px"><h2 style="margin:0">خلال السنة</h2><select id="year" aria-label="السنة" style="width:110px">${years.map(y => `<option ${y === year ? 'selected' : ''}>${y}</option>`).join('')}</select></div>
+  ${dl(rows)}<h2>المبالغ</h2>${dl(cash.map(([a, b]) => [a, money(b)]))}`;
+}
+
+function backupPage() {
+  const last = Number(localStorage.getItem('goatshistory.backup'));
+  return `<div class="head"><h1>النسخ الاحتياطي</h1></div>
+  <p>بياناتك محفوظة على هذا الجهاز فقط، ولا تُرفع إلى GitHub ولا إلى أي مكان. احفظ نسخة في الملفات أو iCloud من وقت لآخر.</p>
+  <p class="soft">${last ? `آخر نسخة: ${fmt(iso(new Date(last)))}` : 'لم تحفظ نسخة بعد.'}</p>
+  <div class="row"><button class="main" data-act="export">حفظ نسخة</button><button data-act="import">استعادة نسخة</button></div>
+  <input type="file" id="file" accept=".json,application/json" hidden>
+  <h2>التثبيت على الآيفون</h2>
+  <p>افتح الصفحة في Safari، ثم زر المشاركة، ثم «إضافة إلى الشاشة الرئيسية». ابدأ التسجيل من الأيقونة نفسها، لأن بياناتها منفصلة عن بيانات Safari، وقد يحذف Safari بيانات الصفحة غير المثبتة إذا تركتها أسبوعًا.</p>`;
+}
+
+function render() {
+  const [, page = '', id] = location.hash.split('/');
+  const tab = { due: 'due', summary: 'summary', backup: 'backup' }[page] || 'herd';
+  let goatId = '';
+  try { goatId = decodeURIComponent(id || ''); } catch { /* رابط تالف */ }
+  $('#view').innerHTML = page === 'goat' ? goatPage(goatId) : { herd: herdPage, due: duePage, summary: summaryPage, backup: backupPage }[tab]();
+  document.querySelectorAll('.tabs a').forEach(a => a.dataset.tab === tab ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
+  const n = dues().filter(d => d.left <= 7).length;
+  $('#badge').hidden = !n; $('#badge').textContent = n;
+}
+
+/* ───── النماذج ───── */
+const sheet = $('#sheet');
+let onSubmit = null;
+const field = (t, html) => `<label class="f"><span>${t}</span>${html}</label>`;
+const options = (list, sel, empty) => `${empty != null ? `<option value="">${empty}</option>` : ''}${list.map(([v, t]) => `<option value="${esc(v)}" ${v === sel ? 'selected' : ''}>${esc(t)}</option>`).join('')}`;
+const seg = (name, opts, val) => `<div class="seg">${opts.map(([v, t]) => `<label><input type="radio" name="${name}" value="${v}" ${v === val ? 'checked' : ''}>${t}</label>`).join('')}</div>`;
+function openSheet(title, body, submit) {
+  sheet.innerHTML = `<form novalidate><div class="bar"><button type="button" class="text" data-act="close">إلغاء</button><strong>${esc(title)}</strong><button class="text">حفظ</button></div><div class="fields">${body}</div></form>`;
+  onSubmit = submit;
+  if (!sheet.open) sheet.showModal();
+  sheet.scrollTop = 0;
+}
+const clearSheet = () => { onSubmit = null; photo = null; sheet.innerHTML = ''; };
+const closeSheet = () => { if (sheet.open) sheet.close(); clearSheet(); };
+// حدث close يصل متأخرًا، وقد يكون نموذج جديد فُتح قبله
+sheet.addEventListener('close', () => { if (!sheet.open) clearSheet(); });
+class Invalid extends Error {}
+function readNum(d, k, t) {
+  const n = num(d.get(k));
+  if (Number.isNaN(n)) throw new Invalid(`${t}: اكتب رقمًا صحيحًا`);
+  return n;
+}
+const txt = (d, k) => String(d.get(k) ?? '').trim();
+
+let photo = null;
+function goatForm(g, after, title) {
+  const isNew = !goats.has(g.id);
+  photo = g.photo || null;
+  const banned = isNew ? new Set() : descendants(g.id).add(g.id);
+  const parents = sex => [...goats.values()].filter(x => x.sex === sex && !banned.has(x.id)).sort(byLabel).map(x => [x.id, label(x) + (x.name && x.tag ? ` (${x.tag})` : '')]);
+  openSheet(title || (isNew ? 'إضافة رأس' : 'تعديل البيانات'), `
+    <div class="photo"><span id="preview">${photo ? pic(g) : '<span class="pic"></span>'}</span><label>اختيار صورة<input type="file" id="photo" accept="image/*"></label><button type="button" class="text bad" data-act="no-photo" ${photo ? '' : 'hidden'}>إزالة</button></div>
+    <div class="two">${field('الاسم', `<input name="name" value="${esc(g.name)}" autocomplete="off">`)}${field('رقم الأذن', `<input name="tag" value="${esc(g.tag)}" autocomplete="off">`)}</div>
+    <fieldset><legend>الجنس</legend>${seg('sex', [['f', 'أنثى'], ['m', 'ذكر']], g.sex || 'f')}</fieldset>
+    ${field('تاريخ الميلاد (تقريبي إن لم تعرفه)', `<input type="date" name="birth" max="${today()}" value="${esc(g.birth)}">`)}
+    <div class="two">${field('السلالة', `<input name="breed" list="breeds" value="${esc(g.breed)}" autocomplete="off">`)}${field('اللون', `<input name="color" value="${esc(g.color)}" autocomplete="off">`)}</div>
+    <datalist id="breeds">${BREEDS.map(b => `<option value="${b}">`).join('')}</datalist>
+    <fieldset><legend>المصدر</legend>${seg('source', Object.entries(SOURCES), g.source || 'born')}</fieldset>
+    <div class="two" id="acq">${field('تاريخ الدخول', `<input type="date" name="acquired" max="${today()}" value="${esc(g.acquired)}">`)}<div id="price">${field('السعر (ريال)', `<input name="price" inputmode="decimal" value="${esc(g.price)}">`)}</div></div>
+    ${field('الأم', `<select name="mother">${options(parents('f'), g.mother, 'غير محددة')}</select>`)}
+    ${field('الأب', `<select name="father">${options(parents('m'), g.father, 'غير محدد')}</select>`)}
+    ${field('ملاحظات', `<textarea name="notes">${esc(g.notes)}</textarea>`)}
+    <button class="main">حفظ</button>
+    ${isNew ? '' : `<button type="button" class="text bad" data-act="del-goat" data-id="${esc(g.id)}">حذف السجل نهائيًا</button>`}`,
+  async d => {
+    const source = txt(d, 'source');
+    const n = stamp({
+      ...g, id: g.id || uid(), createdAt: g.createdAt || Date.now(), photo,
+      name: txt(d, 'name'), tag: txt(d, 'tag'), sex: txt(d, 'sex'), birth: txt(d, 'birth'), breed: txt(d, 'breed'), color: txt(d, 'color'), source,
+      acquired: source === 'born' ? '' : txt(d, 'acquired'), price: source === 'bought' ? readNum(d, 'price', 'السعر') : null,
+      mother: txt(d, 'mother'), father: txt(d, 'father'), notes: txt(d, 'notes'),
+    });
+    if (!n.name && !n.tag && !n.mother) throw new Invalid('اكتب الاسم أو رقم الأذن');
+    if (n.birth > today() || n.acquired > today()) throw new Invalid('التاريخ في المستقبل');
+    if (n.sex !== g.sex && !isNew && (kidsOf(g.id).length || eventsOf(g.id).some(e => TYPES[e.type].female))) throw new Invalid('لا يمكن تغيير الجنس لوجود أبناء أو أحداث مرتبطة به');
+    const twin = n.tag && active().find(x => x.id !== n.id && x.tag === n.tag);
+    if (twin && !confirm(`الرقم ${n.tag} مستخدم مع «${label(twin)}». هل تريد الحفظ؟`)) return;
+    await commit([['goats', 'put', n]]);
+    closeSheet(); toast('تم الحفظ');
+    after ? after(n) : location.hash === `#/goat/${n.id}` ? render() : (location.hash = `#/goat/${n.id}`);
+  });
+  syncSource();
+}
+function syncSource() {
+  const s = $('[name=source]:checked', sheet)?.value;
+  if (!s) return;
+  $('#acq').hidden = s === 'born'; $('#price').hidden = s !== 'bought';
+}
+
+// ids: رأس واحد، أو null للتسجيل الجماعي
+function eventForm(goat, e = {}) {
+  const isNew = !e.id, bulk = !goat;
+  const kinds = Object.entries(TYPES).filter(([, T]) => bulk ? T.bulk : !T.female || goat.sex === 'f');
+  const type = e.type || (kinds[0][0]);
+  const pickList = () => {
+    const t = $('[name=type]', sheet)?.value || type;
+    return active().filter(g => !TYPES[t].female || g.sex === 'f').sort(byLabel).map(g => `<label><input type="checkbox" name="pick" value="${esc(g.id)}" ${t === 'mating' ? '' : 'checked'}><span>${esc(label(g))}${g.name && g.tag ? ` <span class="soft">${esc(g.tag)}</span>` : ''}</span></label>`).join('') || '<label>لا توجد إناث</label>';
+  };
+  openSheet(isNew ? (bulk ? 'حدث لعدة رؤوس' : `حدث: ${label(goat)}`) : 'تعديل الحدث', `
+    ${field('نوع الحدث', `<select name="type">${options(kinds.map(([k, T]) => [k, T.t]), type)}</select>`)}
+    ${field('التاريخ', `<input type="date" name="date" max="${today()}" value="${esc(e.date || today())}">`)}
+    <div id="extra" style="display:grid;gap:16px"></div>
+    ${bulk ? `<fieldset><legend>الرؤوس</legend><div class="row" style="margin-bottom:6px"><button type="button" data-act="pick-all">تحديد الكل</button><button type="button" data-act="pick-none">إلغاء التحديد</button></div><div class="picks" id="picks"></div></fieldset>` : ''}
+    ${field('ملاحظات', `<textarea name="note">${esc(e.note)}</textarea>`)}
+    <button class="main">حفظ</button>
+    ${isNew ? '' : `<button type="button" class="text bad" data-act="del-event" data-id="${esc(e.id)}">حذف الحدث</button>`}`,
+  async d => {
+    const t = txt(d, 'type'), T = TYPES[t], has = k => T.f.includes(k), date = txt(d, 'date');
+    if (!date) throw new Invalid('حدد التاريخ');
+    if (date > today()) throw new Invalid('تاريخ الحدث في المستقبل. للتذكير استخدم خانة الموعد');
+    const x = { type: t, date, note: txt(d, 'note') };
+    if (has('title')) x.title = txt(d, 'title');
+    if (has('sire')) x.sire = txt(d, 'sire');
+    if (has('due')) { x.due = txt(d, 'due'); if (x.due && x.due < date) throw new Invalid('الموعد القادم قبل تاريخ الحدث'); }
+    if (has('cost')) x.cost = readNum(d, 'cost', 'التكلفة');
+    if (has('price')) x.price = readNum(d, 'price', 'السعر');
+    if (has('value')) { x.value = readNum(d, 'value', T.value); if (!x.value) throw new Invalid(`اكتب ${T.value}`); }
+    if (has('count')) { x.count = readNum(d, 'count', 'عدد المواليد'); if (!Number.isInteger(x.count) || x.count < 1 || x.count > 8) throw new Invalid('عدد المواليد من 1 إلى 8'); }
+    if (t === 'note' && !x.title && !x.note) throw new Invalid('اكتب الملاحظة');
+    const targets = bulk ? d.getAll('pick') : [goat.id];
+    if (!targets.length) throw new Invalid('حدد رأسًا واحدًا على الأقل');
+    if (goat?.birth && date < goat.birth) throw new Invalid('التاريخ قبل ميلاد هذا الرأس');
+    const done = !isNew && e.due === x.due && e.done;
+    await commit(targets.map(id => ['events', 'put', stamp({ ...x, id: e.id || uid(), goat: id, done: !!done, createdAt: e.createdAt || Date.now() })]));
+    closeSheet(); render(); toast(bulk ? `تم التسجيل: ${pHeads(targets.length)}` : 'تم الحفظ');
+    if (isNew && t === 'birth') addKids(goat, date, x.count);
+  });
+  const draw = () => {
+    const T = TYPES[$('[name=type]', sheet).value], parts = [], date = $('[name=date]', sheet).value;
+    const v = k => esc(e[k]);
+    for (const k of T.f) {
+      if (k === 'title') parts.push(field(T.title, `<input name="title" value="${v('title')}" autocomplete="off">`));
+      if (k === 'value') parts.push(field(`${T.value} (${T.unit})`, `<input name="value" inputmode="decimal" value="${v('value')}">`));
+      if (k === 'cost') parts.push(field(bulk ? 'التكلفة لكل رأس (ريال)' : 'التكلفة (ريال)', `<input name="cost" inputmode="decimal" value="${v('cost')}">`));
+      if (k === 'price') parts.push(field('سعر البيع (ريال)', `<input name="price" inputmode="decimal" value="${v('price')}">`));
+      if (k === 'count') parts.push(field('عدد المواليد', `<input name="count" inputmode="numeric" value="${v('count') || 1}">`));
+      if (k === 'sire') parts.push(field('الفحل', `<select name="sire">${options([...goats.values()].filter(g => g.sex === 'm').sort(byLabel).map(g => [g.id, label(g)]), e.sire, 'غير محدد')}</select>`));
+      if (k === 'due') parts.push(field(T.due + (T === TYPES.mating ? '' : ' (اختياري)'), `<input type="date" name="due" value="${esc(e.due ?? (T === TYPES.mating && date ? addDays(date, PREGNANCY_DAYS) : ''))}">`));
+    }
+    $('#extra').innerHTML = parts.join('');
+    if (bulk) $('#picks').innerHTML = pickList();
+  };
+  draw();
+  $('[name=type]', sheet).onchange = draw;
+  $('[name=date]', sheet).onchange = ev => {
+    const due = $('[name=due]', sheet);
+    if ($('[name=type]', sheet).value === 'mating' && due && ev.target.value) due.value = addDays(ev.target.value, PREGNANCY_DAYS);
+  };
+}
+// بعد تسجيل الولادة تُفتح بطاقة لكل مولود، والإلغاء يتخطى الباقي
+function addKids(mother, birth, total, i = 1) {
+  const mating = eventsOf(mother.id).find(e => e.type === 'mating' && e.date <= birth && daysBetween(e.date, birth) < 200);
+  goatForm({ mother: mother.id, father: mating?.sire || '', birth, breed: mother.breed, source: 'born' },
+    () => i < total ? addKids(mother, birth, total, i + 1) : render(),
+    total > 1 ? `المولود ${i} من ${total}` : 'بيانات المولود');
+}
+
+/* ───── الصور والنسخ ───── */
+async function shrink(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image(); img.src = url; await img.decode();
+    const k = Math.min(1, 800 / Math.max(img.naturalWidth, img.naturalHeight));
+    const c = document.createElement('canvas');
+    c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    return c.toDataURL('image/jpeg', 0.8);
+  } finally { URL.revokeObjectURL(url); }
+}
+async function exportData() {
+  const data = JSON.stringify({ app: 'goatshistory', version: 1, savedAt: new Date().toISOString(), goats: [...goats.values()], events: [...events.values()] });
+  const file = new File([data], `goats-${today()}.json`, { type: 'application/json' });
+  // المشاركة للجوال فقط، وعلى الكمبيوتر تنزيل مباشر
+  if (matchMedia('(pointer:coarse)').matches && navigator.canShare?.({ files: [file] })) {
+    try { await navigator.share({ files: [file] }); }
+    catch (err) { if (err.name === 'AbortError') return; download(file); }
+  } else download(file);
+  localStorage.setItem('goatshistory.backup', Date.now());
+  render(); toast('تم تجهيز النسخة');
+}
+function download(file) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(file); a.download = file.name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+}
+const isDate = s => typeof s === 'string' && /^\d{4}-\d\d-\d\d$/.test(s) && iso(toDate(s)) === s;
+async function importData(file) {
+  let data;
+  try { data = JSON.parse(await file.text()); } catch { /* يُعالج أدناه */ }
+  if (data?.app !== 'goatshistory' || !Array.isArray(data.goats) || !Array.isArray(data.events)) return alert('هذا الملف ليس نسخة من سجل الماعز.');
+  const okDate = s => !s || isDate(s), okNum = n => n == null || Number.isFinite(n);
+  const gs = data.goats.filter(g => g && typeof g.id === 'string' && g.id && ['f', 'm'].includes(g.sex) && okDate(g.birth) && okDate(g.acquired) && okNum(g.price) && (!g.photo || /^data:image\//.test(g.photo)));
+  const ids = new Set([...goats.keys(), ...gs.map(g => g.id)]);
+  const es = data.events.filter(e => e && typeof e.id === 'string' && e.id && Object.hasOwn(TYPES, e.type) && isDate(e.date) && okDate(e.due) && ids.has(e.goat) && ['price', 'cost', 'value', 'count'].every(k => okNum(e[k])));
+  const bad = data.goats.length + data.events.length - gs.length - es.length;
+  if (!confirm(`في النسخة ${gs.length} من الرؤوس و${es.length} من الأحداث.${bad ? ` سيتم تجاهل ${bad} من السجلات التالفة.` : ''}\nستُدمج مع بياناتك الحالية، ويبقى الأحدث عند التكرار. متابعة؟`)) return;
+  const newer = (m, x) => !m.has(x.id) || (x.updatedAt || 0) > (m.get(x.id).updatedAt || 0);
+  await commit([...gs.filter(g => newer(goats, g)).map(g => ['goats', 'put', g]), ...es.filter(e => newer(events, e)).map(e => ['events', 'put', e])]);
+  render(); toast('تمت الاستعادة');
+}
+
+/* ───── التفاعل ───── */
+const fail = err => { console.error(err); alert(err?.name === 'QuotaExceededError' ? 'امتلأت مساحة التخزين، فلم يتم الحفظ.' : 'تعذر إتمام العملية، ولم يتم الحفظ. حاول مرة أخرى.'); };
+const actions = {
+  'add-goat': () => goatForm({}),
+  'edit-goat': id => goatForm(goats.get(id)),
+  'add-event': id => eventForm(goats.get(id)),
+  'edit-event': id => { const e = events.get(id); eventForm(goats.get(e.goat), e); },
+  bulk: () => eventForm(null),
+  home: () => { location.hash = '#/'; },
+  close: closeSheet,
+  filter: (_, b) => { filter = b.dataset.k; render(); },
+  'pick-all': () => sheet.querySelectorAll('[name=pick]').forEach(c => { c.checked = true; }),
+  'pick-none': () => sheet.querySelectorAll('[name=pick]').forEach(c => { c.checked = false; }),
+  'no-photo': (_, b) => { photo = null; $('#preview').innerHTML = '<span class="pic"></span>'; b.hidden = true; },
+  'due-done': async id => { await commit([['events', 'put', stamp({ ...events.get(id), done: true })]]); render(); toast('تم'); },
+  'due-birth': id => eventForm(goats.get(events.get(id).goat), { type: 'birth' }),
+  'del-event': async id => {
+    if (!confirm('حذف هذا الحدث؟')) return;
+    await commit([['events', 'delete', id]]); closeSheet(); render(); toast('تم الحذف');
+  },
+  'del-goat': async id => {
+    if (!confirm(`حذف «${label(goats.get(id))}» مع كل تاريخه؟ لا يمكن التراجع.\nإذا بيع أو نفق فسجّل ذلك كحدث ليبقى تاريخه.`)) return;
+    await commit([['goats', 'delete', id], ...eventsOf(id).map(e => ['events', 'delete', e.id])]);
+    closeSheet(); location.hash = '#/'; toast('تم الحذف');
+  },
+  export: exportData,
+  import: () => $('#file').click(),
+};
+document.addEventListener('click', async ev => {
+  const b = ev.target.closest('[data-act]');
+  if (!b) return;
+  try { await actions[b.dataset.act](b.dataset.id, b); } catch (err) { fail(err); }
+});
+let saving = false;
+sheet.addEventListener('submit', async ev => {
+  ev.preventDefault();
+  if (saving || !onSubmit) return;
+  saving = true;
+  try { await onSubmit(new FormData(ev.target)); }
+  catch (err) { err instanceof Invalid ? alert(err.message) : fail(err); }
+  finally { saving = false; }
+});
+document.addEventListener('input', ev => {
+  if (ev.target.id === 'q') { query = ev.target.value; $('#rows').innerHTML = herdRows(); }
+});
+document.addEventListener('change', async ev => {
+  const t = ev.target;
+  if (t.name === 'source') syncSource();
+  if (t.id === 'year') { year = +t.value; render(); }
+  if (t.id === 'file' && t.files[0]) { const f = t.files[0]; t.value = ''; try { await importData(f); } catch (err) { fail(err); } }
+  if (t.id === 'photo' && t.files[0]) {
+    try {
+      photo = await shrink(t.files[0]);
+      $('#preview').innerHTML = `<img class="pic" src="${photo}" alt="">`; $('[data-act=no-photo]', sheet).hidden = false;
+    } catch { alert('تعذر فتح الصورة.'); }
+    t.value = '';
+  }
+});
+addEventListener('hashchange', () => { closeSheet(); render(); scrollTo(0, 0); });
+// تحديث «اليوم» والمواعيد عند العودة إلى التطبيق في يوم آخر
+let shownDay = today();
+document.addEventListener('visibilitychange', () => { if (!document.hidden && shownDay !== today()) { shownDay = today(); if (!sheet.open) render(); } });
+
+(async () => {
+  try {
+    db = await openDB();
+    for (const s of ['goats', 'events']) for (const x of await readAll(s)) mem[s].set(x.id, x);
+    render();
+  } catch (err) {
+    console.error(err);
+    $('#view').innerHTML = '<div class="empty"><p>تعذر فتح التخزين على هذا الجهاز. إن كنت في وضع التصفح الخاص فافتح الصفحة في نافذة عادية.</p></div>';
+  }
+  navigator.storage?.persist?.().catch(() => {});
+  navigator.serviceWorker?.register('sw.js').catch(console.error);
+})();
