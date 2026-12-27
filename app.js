@@ -2,7 +2,6 @@
 
 /* ───── ثوابت ───── */
 const PREGNANCY_DAYS = 150;
-const BACKUP_EVERY_DAYS = 30;
 const BREEDS = ['عارضي', 'شامي', 'حبسي', 'نجدي', 'حجازي', 'تهامي', 'جبلي', 'نوبي', 'بور', 'سانين', 'بلدي', 'هجين'];
 const SOURCES = { born: 'مولود عندي', bought: 'شراء', gift: 'هدية' };
 // f: الحقول الظاهرة لكل نوع. exit: يخرج الرأس من القطيع.
@@ -144,30 +143,25 @@ const dueTitle = e => e.type === 'mating' ? 'ولادة متوقعة' : [TYPES[e
 const link = g => g ? `<a href="#/goat/${encodeURIComponent(g.id)}">${esc(label(g))}</a>` : '';
 
 /* ───── الصفحات ───── */
-let filter = 'active', query = '';
-const FILTERS = { active: 'الموجود', f: 'إناث', m: 'ذكور', young: 'أقل من 6 أشهر', gone: 'خرج من القطيع' };
-
-function herdRows() {
+let query = '', group = '';
+const GROUPS = { active: 'الموجود', f: 'إناث', m: 'ذكور', young: 'أقل من 6 أشهر', gone: 'خرج من القطيع' };
+function groupList(k) {
   const act = active();
-  let list = act;
-  if (filter === 'gone') { const s = new Set(act); list = [...goats.values()].filter(g => !s.has(g)); }
-  if (filter === 'f' || filter === 'm') list = act.filter(g => g.sex === filter);
-  if (filter === 'young') { const d = new Date(); d.setMonth(d.getMonth() - 6); list = act.filter(g => g.birth && g.birth > iso(d)); }
+  if (k === 'gone') { const s = new Set(act); return [...goats.values()].filter(g => !s.has(g)); }
+  if (k === 'young') { const d = new Date(); d.setMonth(d.getMonth() - 6); return act.filter(g => g.birth && g.birth > iso(d)); }
+  return k === 'active' ? act : act.filter(g => g.sex === k);
+}
+const numGrid = list => list.length ? `<div class="nums">${list.sort(byTag).map(numLink).join('')}</div>` : '<p class="soft">لا توجد نتائج هنا</p>';
+function herdRows() {
   const q = query.trim().toLowerCase();
-  if (q) list = list.filter(g => [label(g), g.tag, g.breed, g.color].join(' ').toLowerCase().includes(q));
-  list.sort(byTag);
-  return `<p class="soft small">${list.length ? pHeads(list.length) : 'لا توجد نتائج هنا'}</p>${list.length ? `<div class="nums">${list.map(numLink).join('')}</div>` : ''}`;
+  return numGrid(active().filter(g => !q || [label(g), g.tag, g.breed, g.color].join(' ').toLowerCase().includes(q)));
 }
 function herdPage() {
   if (!goats.size) return `<div class="head"><h1>القطيع</h1></div><div class="empty"><img src="icons/icon.svg" alt=""><p>أضف أول رأس، ثم سجّل ولاداته وتحصيناته وعلاجه.</p><button class="main" data-act="add-goat">إضافة رأس</button><p class="soft small" style="margin:16px 0 0">عندك نسخة محفوظة؟ <a href="#/backup" style="color:var(--main)">استعدها من هنا</a></p></div>`;
-  const last = Number(localStorage.getItem('goatshistory.backup')) || 0;
-  const stale = Date.now() - last > BACKUP_EVERY_DAYS * 864e5;
   return `<div class="head"><h1>القطيع</h1></div>
   <div class="row" style="margin-bottom:14px">${active().length ? '<button class="main" data-act="pick-event">تسجيل حدث</button>' : ''}<button data-act="add-goat">إضافة رأس</button></div>
-  ${stale ? `<div class="note">${last ? 'مرّ أكثر من شهر على آخر نسخة احتياطية.' : 'لم تحفظ نسخة احتياطية بعد.'} <a href="#/backup">احفظ نسخة</a></div>` : ''}
   <input type="search" id="q" placeholder="ابحث بالاسم أو الرقم" aria-label="بحث" value="${esc(query)}">
-  <div class="chips">${Object.entries(FILTERS).map(([k, t]) => `<button data-act="filter" data-k="${k}" aria-pressed="${k === filter}">${t}</button>`).join('')}</div>
-  <div id="rows">${herdRows()}</div>`;
+  <div id="rows" style="margin-top:14px">${herdRows()}</div>`;
 }
 
 function eventLine(e) {
@@ -217,7 +211,7 @@ function duePage() {
 
 let year = new Date().getFullYear();
 function summaryPage() {
-  const act = active(), evs = [...events.values()].filter(e => e.date.startsWith(year + '-'));
+  const evs = [...events.values()].filter(e => e.date.startsWith(year + '-'));
   const count = t => evs.filter(e => e.type === t).length;
   const sum = (l, k) => l.reduce((s, x) => s + (x[k] || 0), 0);
   const bought = [...goats.values()].filter(g => g.source === 'bought' && g.acquired?.startsWith(year + '-'));
@@ -226,7 +220,8 @@ function summaryPage() {
   const cash = [['مبيعات', sum(evs, 'price')], ['مشتريات', sum(bought, 'price')], ['تحصين وعلاج', sum(evs, 'cost')]];
   const dl = r => `<dl>${r.map(([a, b]) => `<div><dt>${a}</dt><dd>${b}</dd></div>`).join('')}</dl>`;
   return `<div class="head"><h1>الملخص</h1></div>
-  <div class="stats"><div><b>${act.length}</b><span>الموجود</span></div><div><b>${act.filter(g => g.sex === 'f').length}</b><span>إناث</span></div><div><b>${act.filter(g => g.sex === 'm').length}</b><span>ذكور</span></div></div>
+  <div class="stats">${Object.entries(GROUPS).map(([k, t]) => `<button data-act="group" data-k="${k}" aria-pressed="${k === group}"><b>${groupList(k).length}</b><span>${t}</span></button>`).join('')}</div>
+  ${group ? `<h2>${GROUPS[group]}</h2>${numGrid(groupList(group))}` : ''}
   <div class="head" style="margin:28px 0 10px"><h2 style="margin:0">خلال السنة</h2><select id="year" aria-label="السنة" style="width:110px">${years.map(y => `<option ${y === year ? 'selected' : ''}>${y}</option>`).join('')}</select></div>
   ${dl(rows)}<h2>المبالغ</h2>${dl(cash.map(([a, b]) => [a, money(b)]))}`;
 }
@@ -489,7 +484,7 @@ const actions = {
   bulk: () => eventForm(null),
   home: () => { location.hash = '#/'; },
   close: closeSheet,
-  filter: (_, b) => { filter = b.dataset.k; render(); },
+  group: (_, b) => { group = group === b.dataset.k ? '' : b.dataset.k; render(); },
   'pick-all': () => sheet.querySelectorAll('[name=pick]').forEach(c => { c.checked = true; }),
   'pick-none': () => sheet.querySelectorAll('[name=pick]').forEach(c => { c.checked = false; }),
   'no-photo': (_, b) => { photo = null; $('#preview').innerHTML = '<span class="pic"></span>'; b.hidden = true; },
