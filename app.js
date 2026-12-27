@@ -185,8 +185,9 @@ function stateOf(g) {
 const byTag = (a, b) => !a.tag - !b.tag || (a.tag || label(a)).localeCompare(b.tag || label(b), 'ar', { numeric: true });
 const numText = g => {
   const [state, word] = stateOf(g), preg = pregState(g);
-  const name = [g.tag && `رقم ${tagText(g)}`, g.name || (!g.tag && label(g)), word, PREG[preg]].filter(Boolean).join('، ');
-  return `class="num ${g.tag ? `c-${colorOf(g)}` : 'noname'} ${state}${preg && ` preg-${preg}`}" aria-label="${esc(name)}"`;
+  const fetus = preg === 'yes' && pregnancy(eventsOf(g.id)).fetus;
+  const name = [g.tag && `رقم ${tagText(g)}`, g.name || (!g.tag && label(g)), word, PREG[preg], fetus && pFetus(fetus)].filter(Boolean).join('، ');
+  return `class="num ${g.tag ? `c-${colorOf(g)}` : 'noname'} ${state}${preg && ` preg-${preg}`}"${fetus ? ` data-fetus="${Number(fetus)}"` : ''} aria-label="${esc(name)}"`;
 };
 const numLink = g => `<a ${numText(g)} href="#/goat/${encodeURIComponent(g.id)}">${esc(g.tag || label(g))}</a>`;
 const numButton = g => `<button type="button" ${numText(g)} data-act="add-event" data-id="${esc(g.id)}">${esc(g.tag || label(g))}</button>`;

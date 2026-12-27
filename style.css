@@ -65,6 +65,8 @@ textarea{min-height:88px;display:block}
 .num{display:grid;place-items:center;min-height:62px;min-width:0;padding:19px 4px 6px;border:3px solid var(--tag);border-radius:14px;position:relative;background:none;color:var(--ink);font-size:21px;font-weight:700;line-height:1.2;text-align:center;text-decoration:none;overflow-wrap:anywhere}
 .num::before,.key span::before{content:"";width:11px;height:11px;border-radius:50%;background:var(--dot)}
 .num::before{position:absolute;top:6px;left:50%;margin-left:-5.5px}
+/* عدد الأجنة في الزاوية اليسرى السفلى */
+.num[data-fetus]::after{content:attr(data-fetus);position:absolute;left:3px;bottom:3px;min-width:18px;height:18px;border-radius:9px;background:var(--preg);color:var(--bg);font-size:13px;font-weight:700;line-height:18px;text-align:center}
 .num.c-white,.num.c-black{box-shadow:0 0 0 1px #8889,inset 0 0 0 1px #8889}
 .num.noname{border-color:var(--line);font-size:14px;font-weight:600}
 .num:active{opacity:.6}
