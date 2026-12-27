@@ -134,6 +134,11 @@ function goatRow(g) {
   const info = [g.sex === 'f' ? 'أنثى' : 'ذكر', exit ? TYPES[exit.type].exit : age(g.birth), g.breed].filter(Boolean).join(' · ');
   return `<li><a class="goat" href="#/goat/${encodeURIComponent(g.id)}">${pic(g)}<span class="grow"><span class="name">${esc(label(g))}</span><br><span class="soft small">${esc(info)}</span></span>${g.tag ? `<span class="tag">${esc(g.tag)}</span>` : ''}</a></li>`;
 }
+// الرئيسية تعرض الأرقام فقط، ومن لا رقم له يظهر اسمه
+const byTag = (a, b) => !a.tag - !b.tag || (a.tag || label(a)).localeCompare(b.tag || label(b), 'ar', { numeric: true });
+const numText = g => `class="num${g.tag ? '' : ' noname'}" aria-label="${esc([g.tag && `رقم ${g.tag}`, g.name || (!g.tag && label(g))].filter(Boolean).join('، '))}"`;
+const numLink = g => `<a ${numText(g)} href="#/goat/${encodeURIComponent(g.id)}">${esc(g.tag || label(g))}</a>`;
+const numButton = g => `<button type="button" ${numText(g)} data-act="add-event" data-id="${esc(g.id)}">${esc(g.tag || label(g))}</button>`;
 const leftText = n => n === 0 ? 'اليوم' : n === 1 ? 'غدًا' : n > 0 ? `بعد ${pDays(n)}` : `متأخر ${pDays(-n)}`;
 const dueTitle = e => e.type === 'mating' ? 'ولادة متوقعة' : [TYPES[e.type].t, e.title].filter(Boolean).join(': ');
 const link = g => g ? `<a href="#/goat/${encodeURIComponent(g.id)}">${esc(label(g))}</a>` : '';
@@ -150,19 +155,19 @@ function herdRows() {
   if (filter === 'young') { const d = new Date(); d.setMonth(d.getMonth() - 6); list = act.filter(g => g.birth && g.birth > iso(d)); }
   const q = query.trim().toLowerCase();
   if (q) list = list.filter(g => [label(g), g.tag, g.breed, g.color].join(' ').toLowerCase().includes(q));
-  list.sort(byLabel);
-  return `<p class="soft small">${list.length ? pHeads(list.length) : 'لا توجد نتائج هنا'}</p>${list.length ? `<ul class="list">${list.map(goatRow).join('')}</ul>` : ''}`;
+  list.sort(byTag);
+  return `<p class="soft small">${list.length ? pHeads(list.length) : 'لا توجد نتائج هنا'}</p>${list.length ? `<div class="nums">${list.map(numLink).join('')}</div>` : ''}`;
 }
 function herdPage() {
   if (!goats.size) return `<div class="head"><h1>القطيع</h1></div><div class="empty"><img src="icons/icon.svg" alt=""><p>أضف أول رأس، ثم سجّل ولاداته وتحصيناته وعلاجه.</p><button class="main" data-act="add-goat">إضافة رأس</button><p class="soft small" style="margin:16px 0 0">عندك نسخة محفوظة؟ <a href="#/backup" style="color:var(--main)">استعدها من هنا</a></p></div>`;
   const last = Number(localStorage.getItem('goatshistory.backup')) || 0;
   const stale = Date.now() - last > BACKUP_EVERY_DAYS * 864e5;
-  return `<div class="head"><h1>القطيع</h1><button class="main" data-act="add-goat">إضافة رأس</button></div>
+  return `<div class="head"><h1>القطيع</h1></div>
+  <div class="row" style="margin-bottom:14px">${active().length ? '<button class="main" data-act="pick-event">تسجيل حدث</button>' : ''}<button data-act="add-goat">إضافة رأس</button></div>
   ${stale ? `<div class="note">${last ? 'مرّ أكثر من شهر على آخر نسخة احتياطية.' : 'لم تحفظ نسخة احتياطية بعد.'} <a href="#/backup">احفظ نسخة</a></div>` : ''}
   <input type="search" id="q" placeholder="ابحث بالاسم أو الرقم" aria-label="بحث" value="${esc(query)}">
   <div class="chips">${Object.entries(FILTERS).map(([k, t]) => `<button data-act="filter" data-k="${k}" aria-pressed="${k === filter}">${t}</button>`).join('')}</div>
-  <div id="rows">${herdRows()}</div>
-  ${active().length > 1 ? '<div class="row" style="margin-top:16px"><button data-act="bulk">تسجيل حدث لعدة رؤوس</button></div>' : ''}`;
+  <div id="rows">${herdRows()}</div>`;
 }
 
 function eventLine(e) {
@@ -320,7 +325,13 @@ function syncSource() {
   $('#acq').hidden = s === 'born'; $('#price').hidden = s !== 'bought';
 }
 
-// ids: رأس واحد، أو null للتسجيل الجماعي
+// اختيار الرقم من الرئيسية ثم فتح نموذج الحدث له
+function pickGoat() {
+  const list = active().sort(byTag);
+  openSheet('اختر الرقم', `<div class="nums">${list.map(numButton).join('')}</div>${list.length > 1 ? '<button type="button" data-act="bulk">تسجيل لعدة رؤوس معًا</button>' : ''}`, null);
+  $('.bar button:last-child', sheet).style.visibility = 'hidden';
+}
+// goat: رأس واحد، أو null للتسجيل الجماعي
 function eventForm(goat, e = {}) {
   const isNew = !e.id, bulk = !goat;
   const kinds = Object.entries(TYPES).filter(([, T]) => bulk ? T.bulk : !T.female || goat.sex === 'f');
@@ -474,6 +485,7 @@ const actions = {
   'edit-goat': id => goatForm(goats.get(id)),
   'add-event': id => eventForm(goats.get(id)),
   'edit-event': id => { const e = events.get(id); eventForm(goats.get(e.goat), e); },
+  'pick-event': pickGoat,
   bulk: () => eventForm(null),
   home: () => { location.hash = '#/'; },
   close: closeSheet,
