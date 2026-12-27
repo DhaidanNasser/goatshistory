@@ -16,6 +16,7 @@ const TYPES = {
   vaccine: { t: 'تحصين', f: ['title', 'cost', 'due'], title: 'اسم التحصين', due: 'موعد الجرعة القادمة', bulk: 1 },
   treat: { t: 'علاج', f: ['title', 'cost', 'due'], title: 'المرض أو الدواء', due: 'موعد المتابعة', bulk: 1 },
   mating: { t: 'تلقيح', f: ['sire', 'due'], due: 'الولادة المتوقعة', female: 1, bulk: 1 },
+  preg: { t: 'فحص حمل', f: ['result', 'due'], due: 'الولادة المتوقعة', female: 1, bulk: 1 },
   birth: { t: 'ولادة', f: ['count'], female: 1 },
   abort: { t: 'إجهاض', f: [], female: 1 },
   weight: { t: 'وزن', f: ['value'], value: 'الوزن', unit: 'كجم' },
@@ -133,15 +134,31 @@ function descendants(id, seen = new Set()) {
   for (const k of kidsOf(id)) if (!seen.has(k.id)) { seen.add(k.id); descendants(k.id, seen); }
   return seen;
 }
+// حالة الحمل للأنثى: تُعد حاملًا بعد التلقيح أو الفحص الإيجابي، حتى ولادة أو إجهاض أو فحص سلبي
+function pregnancy(evs) {
+  const p = { yes: false, confirmed: false, due: null };
+  for (const e of evs) {
+    if (e.type === 'birth' || e.type === 'abort' || (e.type === 'preg' && e.result === 'no')) break;
+    if (e.type !== 'mating' && e.type !== 'preg') continue;
+    p.yes = true;
+    if (e.due && !p.due) p.due = e;
+    if (e.type === 'mating') break;
+    p.confirmed = true;
+  }
+  return p;
+}
+const isBirthDue = e => e.type === 'mating' || e.type === 'preg';
+// yes أو no، أو فارغ للذكور ومن خرج من القطيع
+const pregState = g => g.sex !== 'f' || exitOf(g.id) ? '' : pregnancy(eventsOf(g.id)).yes ? 'yes' : 'no';
+const PREG = { yes: 'حامل', no: 'غير حامل' };
 function dues() {
   const list = [];
   for (const g of active()) {
     const evs = eventsOf(g.id);
-    const lastMating = evs.find(e => e.type === 'mating');
+    const birthDue = pregnancy(evs).due;
     for (const e of evs) {
       if (!e.due || e.done) continue;
-      // موعد الولادة يخص آخر تلقيح فقط، وينتهي بتسجيل ولادة أو إجهاض بعده
-      if (e.type === 'mating' && (e !== lastMating || evs.some(x => (x.type === 'birth' || x.type === 'abort') && x.date >= e.date))) continue;
+      if (isBirthDue(e) && e !== birthDue) continue;
       list.push({ g, e, left: daysBetween(today(), e.due) });
     }
   }
@@ -163,23 +180,24 @@ function stateOf(g) {
 // الرئيسية تعرض الأرقام فقط، ومن لا رقم له يظهر اسمه
 const byTag = (a, b) => !a.tag - !b.tag || (a.tag || label(a)).localeCompare(b.tag || label(b), 'ar', { numeric: true });
 const numText = g => {
-  const [state, word] = stateOf(g);
-  const name = [g.tag && `رقم ${tagText(g)}`, g.name || (!g.tag && label(g)), word].filter(Boolean).join('، ');
-  return `class="num ${g.tag ? `c-${colorOf(g)}` : 'noname'} ${state}" aria-label="${esc(name)}"`;
+  const [state, word] = stateOf(g), preg = pregState(g);
+  const name = [g.tag && `رقم ${tagText(g)}`, g.name || (!g.tag && label(g)), word, PREG[preg]].filter(Boolean).join('، ');
+  return `class="num ${g.tag ? `c-${colorOf(g)}` : 'noname'} ${state}${preg && ` preg-${preg}`}" aria-label="${esc(name)}"`;
 };
 const numLink = g => `<a ${numText(g)} href="#/goat/${encodeURIComponent(g.id)}">${esc(g.tag || label(g))}</a>`;
 const numButton = g => `<button type="button" ${numText(g)} data-act="add-event" data-id="${esc(g.id)}">${esc(g.tag || label(g))}</button>`;
 const leftText = n => n === 0 ? 'اليوم' : n === 1 ? 'غدًا' : n > 0 ? `بعد ${pDays(n)}` : `متأخر ${pDays(-n)}`;
-const dueTitle = e => e.type === 'mating' ? 'ولادة متوقعة' : [TYPES[e.type].t, e.title].filter(Boolean).join(': ');
+const dueTitle = e => isBirthDue(e) ? 'ولادة متوقعة' : [TYPES[e.type].t, e.title].filter(Boolean).join(': ');
 const link = g => g ? `<a href="#/goat/${encodeURIComponent(g.id)}">${esc(label(g))}</a>` : '';
 
 /* ───── الصفحات ───── */
 let query = '', group = '';
-const GROUPS = { active: 'الموجود', f: 'إناث', m: 'ذكور', young: 'أقل من 6 أشهر', gone: 'خرج من القطيع' };
+const GROUPS = { active: 'الموجود', f: 'إناث', m: 'ذكور', preg: 'حامل', young: 'أقل من 6 أشهر', gone: 'خرج من القطيع' };
 function groupList(k) {
   const act = active();
   if (k === 'gone') { const s = new Set(act); return [...goats.values()].filter(g => !s.has(g)); }
   if (k === 'young') { const d = new Date(); d.setMonth(d.getMonth() - 6); return act.filter(g => g.birth && g.birth > iso(d)); }
+  if (k === 'preg') return act.filter(g => pregState(g) === 'yes');
   return k === 'active' ? act : act.filter(g => g.sex === k);
 }
 const numGrid = list => list.length ? `<div class="nums">${list.sort(byTag).map(numLink).join('')}</div>` : '<p class="soft">لا توجد نتائج هنا</p>';
@@ -191,7 +209,8 @@ function herdRows() {
   });
   const count = k => list.filter(g => stateOf(g)[0] === k).length;
   const key = [['alive', 'حي'], ['dead', 'ميت'], ['away', 'مباع أو مفقود']].filter(([k]) => k !== 'away' || count(k));
-  return `<p class="key"><b>العدد ${list.length}</b>${key.map(([k, t]) => `<span class="${k}">${t} ${count(k)}</span>`).join('')}</p>${numGrid(list)}`;
+  return `<p class="key"><b>العدد ${list.length}</b>${key.map(([k, t]) => `<span class="${k}">${t} ${count(k)}</span>`).join('')}</p>
+  <p class="key preg">${['yes', 'no'].map(k => `<b class="preg-${k}">${PREG[k]} ${list.filter(g => pregState(g) === k).length}</b>`).join('')}</p>${numGrid(list)}`;
 }
 const lastBackup = () => Number(localStorage.getItem('goatshistory.backup')) || 0;
 // يبدأ الأسبوع الأول من تسجيل أول رأس
@@ -211,6 +230,7 @@ function herdPage() {
 
 function eventLine(e) {
   const T = TYPES[e.type], bits = [];
+  if (e.type === 'preg') bits.push(PREG[e.result === 'no' ? 'no' : 'yes']);
   if (e.count) bits.push(plural(e.count, 'مولود واحد', 'توأم', 'مواليد', 'مولودًا'));
   if (e.value != null) bits.push(`${e.value} ${T.unit}`);
   if (e.title) bits.push(e.title);
@@ -227,9 +247,11 @@ function goatPage(id) {
   const g = goats.get(id);
   if (!g) return '<div class="empty"><p>هذا الرأس غير موجود.</p><a href="#/">العودة إلى القطيع</a></div>';
   const evs = eventsOf(id), exit = exitOf(id), kids = kidsOf(id), weight = evs.find(e => e.type === 'weight');
+  const preg = pregState(g), sure = pregnancy(evs).confirmed;
   const due = dues().filter(d => d.g === g);
   const facts = [
     ['الحالة', exit ? TYPES[exit.type].exit : 'في القطيع'],
+    ['حالة الحمل', preg === 'yes' && !sure ? 'حامل (حسب التلقيح، بدون فحص)' : PREG[preg]],
     [exit ? 'العمر عند الخروج' : 'العمر', age(g.birth, exit?.date)],
     ['تاريخ الميلاد', fmtBoth(g.birth)], ['السلالة', g.breed], ['اللون', g.color],
     ['المصدر', [SOURCES[g.source], g.source !== 'born' && fmt(g.acquired)].filter(Boolean).join(' · ')],
@@ -248,7 +270,7 @@ function goatPage(id) {
 
 function duePage() {
   const all = dues();
-  const block = (t, l) => l.length ? `<h2>${t}</h2><ul class="list">${l.map(({ g, e, left }) => `<li class="due"><a class="grow" href="#/goat/${encodeURIComponent(g.id)}"><span class="name">${esc(label(g))}</span><br>${esc(dueTitle(e))}<br><span class="small ${left < 0 ? 'late' : 'soft'}">${leftText(left)} · ${fmt(e.due)}</span></a><button data-act="${e.type === 'mating' ? 'due-birth' : 'due-done'}" data-id="${esc(e.id)}">${e.type === 'mating' ? 'ولدت' : 'تم'}</button></li>`).join('')}</ul>` : '';
+  const block = (t, l) => l.length ? `<h2>${t}</h2><ul class="list">${l.map(({ g, e, left }) => `<li class="due"><a class="grow" href="#/goat/${encodeURIComponent(g.id)}"><span class="name">${esc(label(g))}</span><br>${esc(dueTitle(e))}<br><span class="small ${left < 0 ? 'late' : 'soft'}">${leftText(left)} · ${fmt(e.due)}</span></a><button data-act="${isBirthDue(e) ? 'due-birth' : 'due-done'}" data-id="${esc(e.id)}">${isBirthDue(e) ? 'ولدت' : 'تم'}</button></li>`).join('')}</ul>` : '';
   return `<div class="head"><h1>المواعيد</h1></div>${all.length
     ? block('متأخرة', all.filter(d => d.left < 0)) + block('خلال أسبوع', all.filter(d => d.left >= 0 && d.left <= 7)) + block('لاحقًا', all.filter(d => d.left > 7))
     : '<div class="empty"><p>لا توجد مواعيد قادمة.</p><p class="soft small">سجّل تلقيحًا ليُحسب موعد الولادة، أو تحصينًا مع موعد الجرعة القادمة.</p></div>'}`;
@@ -360,6 +382,10 @@ function goatForm(g, after, title) {
   });
   syncSource();
 }
+// لا موعد ولادة مع نتيجة «غير حامل»
+function syncResult() {
+  if ($('#due')) $('#due').hidden = $('[name=result]:checked', sheet)?.value === 'no';
+}
 function syncSource() {
   const s = $('[name=source]:checked', sheet)?.value;
   if (!s) return;
@@ -379,7 +405,7 @@ function eventForm(goat, e = {}) {
   const type = e.type || (kinds[0][0]);
   const pickList = () => {
     const t = $('[name=type]', sheet)?.value || type;
-    return active().filter(g => !TYPES[t].female || g.sex === 'f').sort(byLabel).map(g => `<label><input type="checkbox" name="pick" value="${esc(g.id)}" ${t === 'mating' ? '' : 'checked'}><span>${esc(label(g))}${g.name && g.tag ? ` <span class="soft">${esc(tagText(g))}</span>` : ''}</span></label>`).join('') || '<label>لا توجد إناث</label>';
+    return active().filter(g => !TYPES[t].female || g.sex === 'f').sort(byLabel).map(g => `<label><input type="checkbox" name="pick" value="${esc(g.id)}" ${t === 'mating' || t === 'preg' ? '' : 'checked'}><span>${esc(label(g))}${g.name && g.tag ? ` <span class="soft">${esc(tagText(g))}</span>` : ''}</span></label>`).join('') || '<label>لا توجد إناث</label>';
   };
   openSheet(isNew ? (bulk ? 'حدث لعدة رؤوس' : `حدث: ${label(goat)}`) : 'تعديل الحدث', `
     ${field('نوع الحدث', `<select name="type">${options(kinds.map(([k, T]) => [k, T.t]), type)}</select>`)}
@@ -396,7 +422,8 @@ function eventForm(goat, e = {}) {
     const x = { type: t, date, note: txt(d, 'note') };
     if (has('title')) x.title = txt(d, 'title');
     if (has('sire')) x.sire = txt(d, 'sire');
-    if (has('due')) { x.due = txt(d, 'due'); if (x.due && x.due < date) throw new Invalid('الموعد القادم قبل تاريخ الحدث'); }
+    if (has('result')) x.result = txt(d, 'result') === 'no' ? 'no' : 'yes';
+    if (has('due') && x.result !== 'no') { x.due = txt(d, 'due'); if (x.due && x.due < date) throw new Invalid('الموعد القادم قبل تاريخ الحدث'); }
     if (has('cost')) x.cost = readNum(d, 'cost', 'التكلفة');
     if (has('price')) x.price = readNum(d, 'price', 'السعر');
     if (has('value')) { x.value = readNum(d, 'value', T.value); if (!x.value) throw new Invalid(`اكتب ${T.value}`); }
@@ -419,10 +446,12 @@ function eventForm(goat, e = {}) {
       if (k === 'cost') parts.push(field(bulk ? 'التكلفة لكل رأس (ريال)' : 'التكلفة (ريال)', `<input name="cost" inputmode="decimal" value="${v('cost')}">`));
       if (k === 'price') parts.push(field('سعر البيع (ريال)', `<input name="price" inputmode="decimal" value="${v('price')}">`));
       if (k === 'count') parts.push(field('عدد المواليد', `<input name="count" inputmode="numeric" value="${v('count') || 1}">`));
+      if (k === 'result') parts.push(`<fieldset><legend>النتيجة</legend>${seg('result', Object.entries(PREG), e.result || 'yes')}</fieldset>`);
       if (k === 'sire') parts.push(field('الفحل', `<select name="sire">${options([...goats.values()].filter(g => g.sex === 'm').sort(byLabel).map(g => [g.id, label(g)]), e.sire, 'غير محدد')}</select>`));
-      if (k === 'due') parts.push(field(T.due + (T === TYPES.mating ? '' : ' (اختياري)'), `<input type="date" name="due" value="${esc(e.due ?? (T === TYPES.mating && date ? addDays(date, PREGNANCY_DAYS) : ''))}">`));
+      if (k === 'due') parts.push(`<div id="due">${field(T.due + (T === TYPES.mating ? '' : ' (اختياري)'), `<input type="date" name="due" value="${esc(e.due ?? (T === TYPES.mating && date ? addDays(date, PREGNANCY_DAYS) : ''))}">`)}</div>`);
     }
     $('#extra').innerHTML = parts.join('');
+    syncResult();
     if (bulk) $('#picks').innerHTML = pickList();
   };
   draw();
@@ -546,6 +575,7 @@ document.addEventListener('input', ev => {
 document.addEventListener('change', async ev => {
   const t = ev.target;
   if (t.name === 'source') syncSource();
+  if (t.name === 'result') syncResult();
   if (t.name === 'tag') {
     const { tag, color } = splitTag(t.value);
     if (color) { t.value = tag; $(`[name=tagColor][value=${color}]`, sheet).checked = true; }

@@ -2,12 +2,12 @@
   color-scheme:light dark;
   --bg:#edf1ee; --card:#fff; --ink:#17231d; --soft:#56655d; --line:#d5ddd8;
   --main:#1d5440; --on-main:#fff; --tint:#dfeae4; --tag:#f5c83b; --tag-ink:#2d2300;
-  --warn:#8f4a00; --warn-bg:#fdeed8; --bad:#ab2d22;
+  --warn:#8f4a00; --warn-bg:#fdeed8; --bad:#ab2d22; --preg:#b0127c; --open:#1d5fb8;
 }
 @media (prefers-color-scheme:dark){:root{
   --bg:#101613; --card:#1a231e; --ink:#e8efeb; --soft:#a0b0a7; --line:#2e3a33;
   --main:#7cc7a5; --on-main:#0c1f16; --tint:#24382e; --tag:#e5b92f; --tag-ink:#241c00;
-  --warn:#f6bd76; --warn-bg:#3a2a13; --bad:#ff988c;
+  --warn:#f6bd76; --warn-bg:#3a2a13; --bad:#ff988c; --preg:#ff86cf; --open:#86b7ff;
 }}
 *{box-sizing:border-box}
 [hidden]{display:none!important}
@@ -70,6 +70,9 @@ textarea{min-height:88px;display:block}
 .alive{--dot:#1fa355} .dead{--dot:#e0332b} .away{--dot:#8b9690}
 .key{display:flex;flex-wrap:wrap;gap:4px 16px;font-size:15px}
 .key span{display:inline-flex;align-items:center;gap:6px;color:var(--soft)}
+
+/* لون الرقم نفسه: حالة الحمل */
+.preg-yes{color:var(--preg)} .preg-no{color:var(--open)}
 
 .empty{text-align:center;padding:44px 20px;background:var(--card);border-radius:16px}
 .empty img{width:84px;border-radius:20px;margin-bottom:14px}
