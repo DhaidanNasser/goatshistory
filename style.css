@@ -62,6 +62,7 @@ textarea{min-height:88px;display:block}
 
 /* شبكة الأرقام: إطار بلون الرقم، ونقطة للحالة */
 .nums{display:grid;grid-template-columns:repeat(auto-fill,minmax(68px,1fr));gap:8px}
+.nums+.nums{margin-top:18px}
 .num{display:grid;place-items:center;min-height:62px;min-width:0;padding:19px 4px 6px;border:3px solid var(--tag);border-radius:14px;position:relative;background:none;color:var(--ink);font-size:21px;font-weight:700;line-height:1.2;text-align:center;text-decoration:none;overflow-wrap:anywhere}
 .num::before,.key span::before{content:"";width:11px;height:11px;border-radius:50%;background:var(--dot)}
 .num::before{position:absolute;top:6px;left:50%;margin-left:-5.5px}
@@ -85,8 +86,6 @@ textarea{min-height:88px;display:block}
 .tints button{flex:none;min-height:44px;padding:4px 14px;border-radius:12px}
 .tints [class^=c-]{background:var(--tag);color:var(--tag-ink)}
 .tints [aria-pressed=true]{outline:3px solid var(--ink);outline-offset:1px}
-.grp{font-size:16px;margin:18px 0 8px;display:flex;align-items:center;gap:8px}
-.grp[class*=c-]::before{content:"";width:16px;height:16px;border-radius:5px;background:var(--tag);box-shadow:0 0 0 1px #8889}
 
 .empty{text-align:center;padding:44px 20px;background:var(--card);border-radius:16px}
 .empty img{width:84px;border-radius:20px;margin-bottom:14px}

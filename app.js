@@ -210,8 +210,8 @@ const usedColors = list => [...new Set([...BASE_COLORS, ...Object.keys(COLORS)])
 // مرتبة حسب اللون ثم الرقم، ومن لا رقم له في الآخر
 function numGrid(list, item = numLink) {
   if (!list.length) return '<p class="soft">لا توجد نتائج هنا</p>';
-  const parts = [...usedColors(list).map(k => [k, COLORS[k][0], list.filter(g => g.tag && colorOf(g) === k)]), ['', 'بدون رقم', list.filter(g => !g.tag)]].filter(p => p[2].length);
-  return parts.map(([k, t, l]) => `${parts.length > 1 ? `<h3 class="grp${k && ` c-${k}`}">${t} <span class="soft">${l.length}</span></h3>` : ''}<div class="nums">${l.sort(byTag).map(item).join('')}</div>`).join('');
+  const parts = [...usedColors(list).map(k => list.filter(g => g.tag && colorOf(g) === k)), list.filter(g => !g.tag)].filter(l => l.length);
+  return parts.map(l => `<div class="nums">${l.sort(byTag).map(item).join('')}</div>`).join('');
 }
 function herdRows() {
   const words = norm(query).split(/\s+/).filter(Boolean);
