@@ -543,24 +543,33 @@ function readBackup(text) {
   const bad = data.goats.length + data.events.length - gs.length - es.length;
   return { gs, es, bad };
 }
-// shared.json نسخة منشورة مع التطبيق، تُحمّل مرة واحدة لمن يفتح الرابط وليس عنده بيانات
+// يضيف الجديد ويحدّث الأقدم، ولا يحذف شيئًا
+const mergeOps = ({ gs, es }) => {
+  const newer = (m, x) => !m.has(x.id) || (x.updatedAt || 0) > (m.get(x.id).updatedAt || 0);
+  return [...gs.filter(g => newer(goats, g)).map(g => ['goats', 'put', latinTag(g)]), ...es.filter(e => newer(events, e)).map(e => ['events', 'put', e])];
+};
+// shared.json نسخة منشورة مع التطبيق، تُحمّل مرة واحدة لمن ليس عنده بيانات.
+// الرابط ?v=2 يحمّلها أيضًا لمن فتح رابطًا سابقًا، بعد موافقته، مرة لكل رقم
 async function loadShared() {
-  if (goats.size || localStorage.getItem('goatshistory.shared')) return;
+  const KEY = 'goatshistory.shared', v = new URLSearchParams(location.search).get('v') || '';
+  const seen = localStorage.getItem(KEY);
+  if (v ? seen === v : goats.size || seen) return;
   const res = await fetch('shared.json', { cache: 'no-store' });
   const b = res.ok && readBackup(await res.text());
-  if (!b || goats.size || sheet.open) return;
-  await commit([...b.gs.map(g => ['goats', 'put', latinTag(g)]), ...b.es.map(e => ['events', 'put', e])]);
-  localStorage.setItem('goatshistory.shared', Date.now());
-  localStorage.setItem('goatshistory.backup', Date.now());
-  render(); toast(`تم تحميل ${pHeads(b.gs.length)}`);
+  if (!b || sheet.open || (!v && goats.size)) return;
+  const had = goats.size, ops = mergeOps(b);
+  if (had && ops.length && !confirm('وصلت معلومات أحدث للقطيع. هل تريد إضافتها إلى ما عندك؟')) return;
+  await commit(ops);
+  localStorage.setItem(KEY, v || '1');
+  if (!had) localStorage.setItem('goatshistory.backup', Date.now());
+  render(); toast(had ? 'تم تحديث المعلومات' : `تم تحميل ${pHeads(b.gs.length)}`);
 }
 async function importData(file) {
   const b = readBackup(await file.text());
   if (!b) return alert('هذا الملف ليس نسخة من سجل الماعز.');
   const { gs, es, bad } = b;
   if (!confirm(`في النسخة ${gs.length} من الرؤوس و${es.length} من الأحداث.${bad ? ` سيتم تجاهل ${bad} من السجلات التالفة.` : ''}\nستُدمج مع بياناتك الحالية، ويبقى الأحدث عند التكرار. متابعة؟`)) return;
-  const newer = (m, x) => !m.has(x.id) || (x.updatedAt || 0) > (m.get(x.id).updatedAt || 0);
-  await commit([...gs.filter(g => newer(goats, g)).map(g => ['goats', 'put', latinTag(g)]), ...es.filter(e => newer(events, e)).map(e => ['events', 'put', e])]);
+  await commit(mergeOps(b));
   render(); toast('تمت الاستعادة');
 }
 
