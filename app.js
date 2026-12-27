@@ -498,15 +498,33 @@ function download(file) {
   setTimeout(() => URL.revokeObjectURL(a.href), 60000);
 }
 const isDate = s => typeof s === 'string' && /^\d{4}-\d\d-\d\d$/.test(s) && iso(toDate(s)) === s;
-async function importData(file) {
+// يعيد السجلات السليمة فقط، أو null إن لم يكن الملف نسخة من التطبيق
+function readBackup(text) {
   let data;
-  try { data = JSON.parse(await file.text()); } catch { /* يُعالج أدناه */ }
-  if (data?.app !== 'goatshistory' || !Array.isArray(data.goats) || !Array.isArray(data.events)) return alert('هذا الملف ليس نسخة من سجل الماعز.');
+  try { data = JSON.parse(text); } catch { /* يُعالج أدناه */ }
+  if (data?.app !== 'goatshistory' || !Array.isArray(data.goats) || !Array.isArray(data.events)) return null;
   const okDate = s => !s || isDate(s), okNum = n => n == null || Number.isFinite(n);
   const gs = data.goats.filter(g => g && typeof g.id === 'string' && g.id && ['f', 'm'].includes(g.sex) && okDate(g.birth) && okDate(g.acquired) && okNum(g.price) && (!g.photo || /^data:image\//.test(g.photo)));
   const ids = new Set([...goats.keys(), ...gs.map(g => g.id)]);
   const es = data.events.filter(e => e && typeof e.id === 'string' && e.id && Object.hasOwn(TYPES, e.type) && isDate(e.date) && okDate(e.due) && ids.has(e.goat) && ['price', 'cost', 'value', 'count'].every(k => okNum(e[k])));
   const bad = data.goats.length + data.events.length - gs.length - es.length;
+  return { gs, es, bad };
+}
+// shared.json نسخة منشورة مع التطبيق، تُحمّل مرة واحدة لمن يفتح الرابط وليس عنده بيانات
+async function loadShared() {
+  if (goats.size || localStorage.getItem('goatshistory.shared')) return;
+  const res = await fetch('shared.json', { cache: 'no-store' });
+  const b = res.ok && readBackup(await res.text());
+  if (!b || goats.size || sheet.open) return;
+  await commit([...b.gs.map(g => ['goats', 'put', latinTag(g)]), ...b.es.map(e => ['events', 'put', e])]);
+  localStorage.setItem('goatshistory.shared', Date.now());
+  localStorage.setItem('goatshistory.backup', Date.now());
+  render(); toast(`تم تحميل ${pHeads(b.gs.length)}`);
+}
+async function importData(file) {
+  const b = readBackup(await file.text());
+  if (!b) return alert('هذا الملف ليس نسخة من سجل الماعز.');
+  const { gs, es, bad } = b;
   if (!confirm(`في النسخة ${gs.length} من الرؤوس و${es.length} من الأحداث.${bad ? ` سيتم تجاهل ${bad} من السجلات التالفة.` : ''}\nستُدمج مع بياناتك الحالية، ويبقى الأحدث عند التكرار. متابعة؟`)) return;
   const newer = (m, x) => !m.has(x.id) || (x.updatedAt || 0) > (m.get(x.id).updatedAt || 0);
   await commit([...gs.filter(g => newer(goats, g)).map(g => ['goats', 'put', latinTag(g)]), ...es.filter(e => newer(events, e)).map(e => ['events', 'put', e])]);
@@ -601,6 +619,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && sh
     for (const s of ['goats', 'events']) for (const x of await readAll(s)) mem[s].set(x.id, s === 'goats' ? latinTag(x) : x);
     await removeOldDemo().catch(console.error);
     render();
+    loadShared().catch(console.error);
   } catch (err) {
     console.error(err);
     $('#view').innerHTML = '<div class="empty"><p>تعذر فتح التخزين على هذا الجهاز. إن كنت في وضع التصفح الخاص فافتح الصفحة في نافذة عادية.</p></div>';

@@ -19,7 +19,7 @@ self.addEventListener('activate', e => {
 
 self.addEventListener('fetch', e => {
   const req = e.request;
-  if (req.method !== 'GET' || !req.url.startsWith(self.registration.scope)) return;
+  if (req.method !== 'GET' || !req.url.startsWith(self.registration.scope) || req.url.endsWith('/shared.json')) return;
   const fresh = fetch(req.url, { cache: 'no-cache' }).then(async res => {
     if (res.ok) await (await caches.open(CACHE)).put(req.url, res.clone());
     return res;
