@@ -196,7 +196,7 @@ const dueTitle = e => isBirthDue(e) ? 'ولادة متوقعة' : [TYPES[e.type]
 const link = g => g ? `<a href="#/goat/${encodeURIComponent(g.id)}">${esc(label(g))}</a>` : '';
 
 /* ───── الصفحات ───── */
-let query = '', group = '';
+let query = '', group = '', tint = '';
 const GROUPS = { active: 'الموجود', f: 'إناث', m: 'ذكور', preg: 'حامل', young: 'أقل من 6 أشهر', gone: 'خرج من القطيع' };
 function groupList(k) {
   const act = active();
@@ -205,10 +205,21 @@ function groupList(k) {
   if (k === 'preg') return act.filter(g => pregState(g) === 'yes');
   return k === 'active' ? act : act.filter(g => g.sex === k);
 }
-const numGrid = list => list.length ? `<div class="nums">${list.sort(byTag).map(numLink).join('')}</div>` : '<p class="soft">لا توجد نتائج هنا</p>';
+// الألوان المستخدمة: الأبيض والأزرق أولًا ثم الباقي
+const usedColors = list => [...new Set([...BASE_COLORS, ...Object.keys(COLORS)])].filter(k => list.some(g => g.tag && colorOf(g) === k));
+// مرتبة حسب اللون ثم الرقم، ومن لا رقم له في الآخر
+function numGrid(list, item = numLink) {
+  if (!list.length) return '<p class="soft">لا توجد نتائج هنا</p>';
+  const parts = [...usedColors(list).map(k => [k, COLORS[k][0], list.filter(g => g.tag && colorOf(g) === k)]), ['', 'بدون رقم', list.filter(g => !g.tag)]].filter(p => p[2].length);
+  return parts.map(([k, t, l]) => `${parts.length > 1 ? `<h3 class="grp${k && ` c-${k}`}">${t} <span class="soft">${l.length}</span></h3>` : ''}<div class="nums">${l.sort(byTag).map(item).join('')}</div>`).join('');
+}
 function herdRows() {
   const words = norm(query).split(/\s+/).filter(Boolean);
+  const digits = words.length === 1 && /^\d+$/.test(words[0]);
   const list = [...goats.values()].filter(g => {
+    if (tint && !(g.tag && colorOf(g) === tint)) return false;
+    // «4» تعرض 4 و45 ولا تعرض 14
+    if (digits) return norm(g.tag).split(/\s+/).some(w => w.startsWith(words[0]));
     const text = norm([label(g), g.tag, g.tag && COLORS[colorOf(g)][0], g.breed, g.color].join(' '));
     return words.every(w => text.includes(w));
   });
@@ -226,10 +237,13 @@ function backupDue() {
 }
 function herdPage() {
   if (!goats.size) return `<div class="head"><h1>القطيع</h1></div><div class="empty"><img src="icons/icon.svg" alt=""><p>أضف أول رأس، ثم سجّل ولاداته وتحصيناته وعلاجه.</p><button class="main" data-act="add-goat">إضافة رأس</button><p class="soft small" style="margin:16px 0 0">عندك نسخة محفوظة؟ <a href="#/backup" style="color:var(--main)">استعدها من هنا</a></p></div>`;
+  const colors = usedColors([...goats.values()]);
+  if (colors.length < 2 || !colors.includes(tint)) tint = '';
   return `<div class="head"><h1>القطيع</h1></div>
   <div class="row" style="margin-bottom:14px">${active().length ? '<button class="main" data-act="pick-event">تسجيل حدث</button>' : ''}<button data-act="add-goat">إضافة رأس</button></div>
   ${backupDue() ? '<div class="note"><p>حان موعد النسخة الأسبوعية.</p><div class="row"><button class="main" data-act="export">إرسال النسخة إلى واتساب</button></div></div>' : ''}
-  <input type="search" id="q" placeholder="ابحث بالاسم أو الرقم" aria-label="بحث" value="${esc(query)}">
+  <div class="find"><input type="search" id="q" inputmode="numeric" placeholder="الرقم" aria-label="بحث بالرقم" autocomplete="off" value="${esc(query)}">
+  ${colors.length > 1 ? `<div class="tints" role="group" aria-label="لون الرقم"><button data-act="tint" data-k="" aria-pressed="${!tint}">الكل</button>${colors.map(k => `<button class="c-${k}" data-act="tint" data-k="${k}" aria-pressed="${k === tint}">${COLORS[k][0]}</button>`).join('')}</div>` : ''}</div>
   <div id="rows" style="margin-top:14px">${herdRows()}</div>`;
 }
 
@@ -411,8 +425,8 @@ function syncSource() {
 
 // اختيار الرقم من الرئيسية ثم فتح نموذج الحدث له
 function pickGoat() {
-  const list = active().sort(byTag);
-  openSheet('اختر الرقم', `<div class="nums">${list.map(numButton).join('')}</div>${list.length > 1 ? '<button type="button" data-act="bulk">تسجيل لعدة رؤوس معًا</button>' : ''}`, null);
+  const list = active();
+  openSheet('اختر الرقم', `<div>${numGrid(list, numButton)}</div>${list.length > 1 ? '<button type="button" data-act="bulk">تسجيل لعدة رؤوس معًا</button>' : ''}`, null);
   $('.bar button:last-child', sheet).style.visibility = 'hidden';
 }
 // goat: رأس واحد، أو null للتسجيل الجماعي
@@ -569,6 +583,7 @@ const actions = {
   bulk: () => eventForm(null),
   home: () => { location.hash = '#/'; },
   close: closeSheet,
+  tint: (_, b) => { tint = b.dataset.k; render(); },
   group: (_, b) => { group = group === b.dataset.k ? '' : b.dataset.k; render(); },
   'pick-all': () => sheet.querySelectorAll('[name=pick]').forEach(c => { c.checked = true; }),
   'pick-none': () => sheet.querySelectorAll('[name=pick]').forEach(c => { c.checked = false; }),
